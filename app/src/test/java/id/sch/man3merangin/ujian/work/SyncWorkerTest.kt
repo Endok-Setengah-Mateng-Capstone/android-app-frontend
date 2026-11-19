@@ -128,7 +128,7 @@ class SyncWorkerTest {
         app.api = object : ExamApi by fake {
             override suspend fun sync(batch: List<SyncItem>, sessionToken: String): SyncResult { calls++; return SyncResult(emptyList()) }
         }
-        run()
+        assertEquals(Result.retry(), run())
         assertEquals(1, calls)
         assertEquals(3, ids().size)
     }

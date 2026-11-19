@@ -25,21 +25,19 @@ class ExamRepository(
 
     fun packages(): Flow<List<ExamPackageEntity>> = db.examPackageDao().getAllFlow()
 
-    /** Failures of the last [refresh] call (listing or per-exam download); the worker retries when > 0. */
-    var failures = 0
-        private set
+    /** [downloaded] new packages; [failures] = listing or per-exam download errors (worker retries when > 0). */
+    data class RefreshResult(val downloaded: Int, val failures: Int)
 
-    suspend fun refresh(): Int {
+    suspend fun refresh(): RefreshResult {
         var count = 0
-        failures = 0
+        var failures = 0
         val remoteExams = try {
             clock.sync(api.serverTime())
             api.listExams().also { db.examPackageDao().setPublished(it.map { e -> e.examId }) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            failures++
-            return 0
+            return RefreshResult(0, 1)
         }
         for (exam in remoteExams) {
             try {
@@ -69,7 +67,7 @@ class ExamRepository(
                 failures++
             }
         }
-        return count
+        return RefreshResult(count, failures)
     }
 
     suspend fun downloadNow(examId: String, version: Int): DownloadResult {

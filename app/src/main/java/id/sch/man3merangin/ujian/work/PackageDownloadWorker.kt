@@ -12,8 +12,6 @@ class PackageDownloadWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? UjianApplication ?: return Result.failure()
-        val repo = app.examRepository
-        repo.refresh()
-        return if (repo.failures > 0) Result.retry() else Result.success()
+        return if (app.examRepository.refresh().failures > 0) Result.retry() else Result.success()
     }
 }

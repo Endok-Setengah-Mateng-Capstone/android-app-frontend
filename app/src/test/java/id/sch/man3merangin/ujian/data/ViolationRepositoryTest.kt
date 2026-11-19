@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -40,5 +41,16 @@ class ViolationRepositoryTest {
         assertEquals(10L, j["startedAt"]!!.jsonPrimitive.long)
         assertEquals(20L, j["durationMs"]!!.jsonPrimitive.long)
         assertEquals(3, j["questionNo"]!!.jsonPrimitive.int)
+    }
+
+    @Test fun failedOutboxInsertRollsBackViolation() = runBlocking {
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_outbox BEFORE INSERT ON sync_outbox BEGIN SELECT RAISE(ABORT, 'boom'); END"
+        )
+        val failed = runCatching {
+            ViolationRepository(db) { "dup" }.record("e1", "A", Detected(ViolationCategory.APP_EXIT, 10L, 20L), 3)
+        }.isFailure
+        assertTrue(failed)
+        assertEquals(0, db.violationDao().forUser("e1", "A").size)
     }
 }

@@ -31,6 +31,7 @@ class SyncWorker(
                     val rows = db.outboxDao().pending(owner, 50)
                     if (rows.isEmpty()) break
                     val accepted = api.sync(rows.map { SyncItem(it.id, it.kind, it.payloadJson) }, token).acceptedIds
+                    if (accepted.isEmpty()) result = Result.retry() // abnormal: server always acks a 2xx batch
                     if (rows.none { it.id in accepted }) break
                     db.outboxDao().delete(accepted)
                 }

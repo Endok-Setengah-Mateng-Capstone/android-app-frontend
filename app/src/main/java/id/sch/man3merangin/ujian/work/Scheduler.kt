@@ -62,7 +62,7 @@ object Scheduler {
     fun pullNow(context: Context) {
         try {
             val request = OneTimeWorkRequestBuilder<PackageDownloadWorker>().build()
-            WorkManager.getInstance(context).enqueue(request)
+            WorkManager.getInstance(context).enqueueUniqueWork("packages-now", ExistingWorkPolicy.KEEP, request)
         } catch (_: Throwable) {}
     }
 }

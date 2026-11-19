@@ -27,6 +27,63 @@ class ViolationTrackerTest {
         assertEquals(1, detected.size)
         assertEquals(ViolationCategory.NOTIFICATION_PANEL, detected[0].category)
         assertEquals(2000L, detected[0].durationMs)
+        assertEquals(2000L, detected[0].startedAt)
+    }
+
+    @Test
+    fun focusLossUnderThresholdIsIgnored() {
+        val tracker = ViolationTracker()
+        tracker.onSignal(Signal.FocusLost, 2000L)
+        assertEquals(0, tracker.onSignal(Signal.FocusGained, 2299L).size)
+        tracker.onSignal(Signal.FocusLost, 3000L)
+        assertEquals(1, tracker.onSignal(Signal.FocusGained, 3300L).size)
+    }
+
+    @Test
+    fun longCallAfterRingIsIncomingCall() {
+        val tracker = ViolationTracker()
+        tracker.onSignal(Signal.PhoneRinging, 1000L)
+        tracker.onSignal(Signal.UserLeaveHint, 2000L)
+        val d = tracker.onSignal(Signal.Started, 60000L).single()
+        assertEquals(ViolationCategory.INCOMING_CALL, d.category)
+        assertEquals(58000L, d.durationMs)
+        assertFalse(d.category.isViolation)
+    }
+
+    @Test
+    fun focusLossDuringLongCallIsIncomingCall() {
+        val tracker = ViolationTracker()
+        tracker.onSignal(Signal.PhoneRinging, 1000L)
+        tracker.onSignal(Signal.FocusLost, 2000L)
+        val d = tracker.onSignal(Signal.FocusGained, 60000L).single()
+        assertEquals(ViolationCategory.INCOMING_CALL, d.category)
+        assertEquals(58000L, d.durationMs)
+    }
+
+    @Test
+    fun ringExactlyFiveSecondsBeforeIsNotCall() {
+        val tracker = ViolationTracker()
+        tracker.onSignal(Signal.PhoneRinging, 1000L)
+        tracker.onSignal(Signal.UserLeaveHint, 6000L)
+        assertEquals(ViolationCategory.APP_EXIT, tracker.onSignal(Signal.Started, 9000L).single().category)
+    }
+
+    @Test
+    fun stopRightAfterRotationIsRecreationChurn() {
+        val tracker = ViolationTracker()
+        tracker.onSignal(Signal.ConfigRotation, 1000L)
+        tracker.onSignal(Signal.Stopped, 1500L)
+        assertEquals(0, tracker.onSignal(Signal.Started, 1800L).size)
+    }
+
+    @Test
+    fun rotationThenLeaveIsStillAppExit() {
+        val tracker = ViolationTracker()
+        assertEquals(ViolationCategory.ROTATION, tracker.onSignal(Signal.ConfigRotation, 1000L).single().category)
+        tracker.onSignal(Signal.UserLeaveHint, 2000L)
+        val d = tracker.onSignal(Signal.Started, 5000L).single()
+        assertEquals(ViolationCategory.APP_EXIT, d.category)
+        assertEquals(3000L, d.durationMs)
     }
 
     @Test
@@ -82,7 +139,7 @@ class ViolationTrackerTest {
     }
 
     @Test
-    fun PipEntersAndExitsEmitsFloatingPip() {
+    fun pipEnterEmitsFloatingPipExitEmitsNothing() {
         val tracker = ViolationTracker()
         val entered = tracker.onSignal(Signal.Pip(true), 1000L)
         assertEquals(listOf(ViolationCategory.FLOATING_PIP), entered.map { it.category })

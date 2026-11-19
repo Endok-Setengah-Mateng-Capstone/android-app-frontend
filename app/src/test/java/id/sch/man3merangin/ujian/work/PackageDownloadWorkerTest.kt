@@ -56,7 +56,7 @@ class PackageDownloadWorkerTest {
 
     @Test fun downloadsNewExamOnly() = runBlocking {
         listing = mutableListOf(exam("e1", 1))
-        assertEquals(1, repo.refresh())
+        assertEquals(1, repo.refresh().downloaded)
         assertEquals(1, downloads)
         assertNotNull(db.examPackageDao().getById("e1"))
     }
@@ -64,7 +64,7 @@ class PackageDownloadWorkerTest {
     @Test fun skipsWhenVersionUnchanged() = runBlocking {
         listing = mutableListOf(exam("e1", 1))
         repo.refresh()
-        assertEquals(0, repo.refresh())
+        assertEquals(0, repo.refresh().downloaded)
         assertEquals(1, downloads)
     }
 
@@ -72,7 +72,7 @@ class PackageDownloadWorkerTest {
         listing = mutableListOf(exam("e1", 1))
         repo.refresh()
         listing = mutableListOf(exam("e1", 2))
-        assertEquals(1, repo.refresh())
+        assertEquals(1, repo.refresh().downloaded)
         assertEquals(2, db.examPackageDao().getById("e1")!!.version)
         assertEquals(1, db.examPackageDao().getAll().size)
     }
@@ -81,10 +81,10 @@ class PackageDownloadWorkerTest {
         listing = mutableListOf(exam("e1", 1))
         repo.refresh()
         fail = true
-        assertEquals(0, repo.refresh())
+        assertEquals(0, repo.refresh().downloaded)
         assertEquals(1, repo.packages().first().size)
         fail = false; failList = true
-        assertEquals(0, repo.refresh())
+        assertEquals(0, repo.refresh().downloaded)
         assertEquals(1, repo.packages().first().size)
     }
 
