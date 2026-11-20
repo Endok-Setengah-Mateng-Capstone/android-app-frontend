@@ -26,6 +26,7 @@ sealed interface Signal {
     data object ConfigRotation : Signal
     data object PhoneRinging : Signal
     data object NetworkLost : Signal
+    data object LowBattery : Signal
 }
 
 data class Detected(
@@ -127,6 +128,10 @@ class ViolationTracker {
 
             is Signal.NetworkLost -> {
                 detected.add(Detected(ViolationCategory.NETWORK_LOST, nowMs, 0L))
+            }
+
+            is Signal.LowBattery -> {
+                detected.add(Detected(ViolationCategory.LOW_BATTERY, nowMs, 0L))
             }
         }
 

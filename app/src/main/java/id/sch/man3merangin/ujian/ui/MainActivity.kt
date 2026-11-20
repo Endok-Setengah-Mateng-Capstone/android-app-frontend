@@ -1,9 +1,13 @@
 package id.sch.man3merangin.ujian.ui
 
+import android.Manifest
+import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -19,6 +23,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val viewModel = examViewModel()
+        askPhoneStateOnce()
 
         setContent {
             UjianAppTheme {
@@ -33,5 +38,21 @@ class MainActivity : ComponentActivity() {
                 ExamApp(viewModel)
             }
         }
+    }
+
+    /** READ_PHONE_STATE lets ExamActivity tell a phone call from leaving the app; asked once, before any exam. */
+    private fun askPhoneStateOnce() {
+        val prefs = getSharedPreferences("permissions", MODE_PRIVATE)
+        if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED ||
+            prefs.getBoolean("phoneStateAsked", false)
+        ) return
+        prefs.edit().putBoolean("phoneStateAsked", true).apply()
+        val request = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+        AlertDialog.Builder(this)
+            .setTitle("Izin status telepon")
+            .setMessage("Izin ini dipakai agar panggilan telepon masuk tidak dicatat sebagai keluar dari aplikasi ujian. Isi telepon tidak dibaca.")
+            .setPositiveButton("Lanjut") { _, _ -> request.launch(Manifest.permission.READ_PHONE_STATE) }
+            .setNegativeButton("Lewati", null)
+            .show()
     }
 }

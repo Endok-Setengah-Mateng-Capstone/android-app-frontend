@@ -20,7 +20,6 @@ import id.sch.man3merangin.ujian.data.ViolationRepository
 import id.sch.man3merangin.ujian.data.db.AppDatabase
 import id.sch.man3merangin.ujian.data.net.FakeExamApi
 import id.sch.man3merangin.ujian.exam.ExamOrder
-import id.sch.man3merangin.ujian.violation.ViolationCategory
 import id.sch.man3merangin.ujian.time.MemoryClockStore
 import id.sch.man3merangin.ujian.time.TrustedClock
 import id.sch.man3merangin.ujian.ui.theme.UjianAppTheme
@@ -330,7 +329,10 @@ class ExamFlowTest {
         waitText("Mulai ujian")
         rule.onNodeWithText("Mulai ujian").performClick()
         waitText("Soal 1 dari 3", substring = true)
-        rule.runOnUiThread { vm.triggerImmediateViolation(ViolationCategory.APP_EXIT) }
+        rule.runOnUiThread {
+            vm.onSignal(id.sch.man3merangin.ujian.violation.Signal.UserLeaveHint)
+            vm.onSignal(id.sch.man3merangin.ujian.violation.Signal.Started)
+        }
         waitFor { runBlocking { db.violationDao().forUser("exam-bio-fikih-01", "212210045") }.isNotEmpty() }
         assertEquals(first.no, runBlocking { db.violationDao().forUser("exam-bio-fikih-01", "212210045") }.single().questionNo)
     }

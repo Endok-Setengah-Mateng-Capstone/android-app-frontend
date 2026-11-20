@@ -388,72 +388,25 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
         )
     }
 
+    /**
+     * The tracker is the only source of violation rows; every signal reaches it, even while the warning dialog is up.
+     * Timestamps use the trusted clock.
+     */
     fun onSignal(signal: Signal) {
-        val now = System.currentTimeMillis()
-        val state = _uiState.value
-        // If violation dialog is already visible, do not stack or loop violations
-        if (state is UiState.InExam && state.activeViolation != null) {
-            return
+        // ponytail: wall clock until the first server sync, CLOCK_UNVERIFIED marking comes with Task 10b
+        val now = clock.nowMs() ?: System.currentTimeMillis()
+        val before = _uiState.value
+        // warn at once on leave; the APP_EXIT row (with its real duration) is written when the tracker closes the span
+        if (signal is Signal.UserLeaveHint && before is UiState.InExam && before.activeViolation == null) {
+            _uiState.value = before.copy(activeViolation = Detected(ViolationCategory.APP_EXIT, now, 0L))
         }
-
-        val detectedList = violationTracker.onSignal(signal, now)
-
-        for (d in detectedList) {
+        for (d in violationTracker.onSignal(signal, now)) {
+            val state = _uiState.value as? UiState.InExam ?: continue
+            val qNo = state.questions.getOrNull(state.currentIndex)?.no ?: 1
             if (d.category.isViolation) {
                 alarm.play()
-                val currentState = _uiState.value
-                if (currentState is UiState.InExam) {
-                    val qNo = currentState.questions.getOrNull(currentState.currentIndex)?.no ?: 1
-                    val newCount = currentState.violationCount + 1
-                    _uiState.value = currentState.copy(
-                        activeViolation = d,
-                        violationCount = newCount
-                    )
-                    val owner = nisn
-                    viewModelScope.launch(Dispatchers.IO) {
-                        try {
-                            violationRepo.record(currentState.examId, owner, d, qNo)
-                            Scheduler.enqueueSync(app)
-                        } catch (e: Exception) {
-                            android.util.Log.e("ExamViewModel", "Failed to record violation", e)
-                        }
-                    }
-                }
-            } else {
-                // Info category, record without alarm
-                val currentState = _uiState.value
-                if (currentState is UiState.InExam) {
-                    val qNo = currentState.questions.getOrNull(currentState.currentIndex)?.no ?: 1
-                    val owner = nisn
-                    viewModelScope.launch(Dispatchers.IO) {
-                        try {
-                            violationRepo.record(currentState.examId, owner, d, qNo)
-                        } catch (e: Exception) {
-                            android.util.Log.e("ExamViewModel", "Failed to record violation", e)
-                        }
-                    }
-                }
+                _uiState.value = state.copy(activeViolation = d, violationCount = state.violationCount + 1)
             }
-        }
-    }
-
-    fun triggerImmediateViolation(category: ViolationCategory) {
-        val state = _uiState.value
-        // Do not trigger if already showing violation dialog
-        if (state is UiState.InExam && state.activeViolation != null) {
-            return
-        }
-
-        val now = System.currentTimeMillis()
-        val d = Detected(category, now, 0L)
-        alarm.play()
-        if (state is UiState.InExam) {
-            val qNo = state.questions.getOrNull(state.currentIndex)?.no ?: 1
-            val newCount = state.violationCount + 1
-            _uiState.value = state.copy(
-                activeViolation = d,
-                violationCount = newCount
-            )
             val owner = nisn
             viewModelScope.launch(Dispatchers.IO) {
                 try {

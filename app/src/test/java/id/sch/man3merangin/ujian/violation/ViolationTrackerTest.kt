@@ -168,6 +168,13 @@ class ViolationTrackerTest {
     }
 
     @Test
+    fun lowBatteryIsInstantInfo() {
+        val d = ViolationTracker().onSignal(Signal.LowBattery, 99L).single()
+        assertEquals(ViolationCategory.LOW_BATTERY, d.category)
+        assertEquals(0L, d.durationMs)
+    }
+
+    @Test
     fun clipboardIsInstantCopyPaste() {
         val d = ViolationTracker().onSignal(Signal.ClipboardChanged, 1234L).single()
         assertEquals(ViolationCategory.COPY_PASTE, d.category)

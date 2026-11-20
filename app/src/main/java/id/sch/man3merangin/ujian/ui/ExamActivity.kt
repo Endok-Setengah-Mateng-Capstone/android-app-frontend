@@ -1,25 +1,41 @@
 package id.sch.man3merangin.ujian.ui
 
+import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.telephony.PhoneStateListener
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import id.sch.man3merangin.ujian.ui.theme.UjianAppTheme
 import id.sch.man3merangin.ujian.violation.Signal
-import id.sch.man3merangin.ujian.violation.ViolationCategory
 
 class ExamActivity : ComponentActivity() {
     private lateinit var viewModel: ExamViewModel
     private var clipboardManager: ClipboardManager? = null
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private var batteryReceiver: BroadcastReceiver? = null
+    private var telephonyCallback: Any? = null // TelephonyCallback (API 31+) or PhoneStateListener (26-30)
+    private var lastOrientation = Configuration.ORIENTATION_UNDEFINED
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,13 +47,12 @@ class ExamActivity : ComponentActivity() {
             WindowManager.LayoutParams.FLAG_SECURE
         )
 
-        // Back during the exam counts as leaving the app instead of closing it
+        lastOrientation = resources.configuration.orientation
+
+        // Back is swallowed during the exam (it would otherwise close it); leaving via Home/Recents is detected by the tracker
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                val state = viewModel.uiState.value
-                if (state is UiState.InExam) {
-                    viewModel.triggerImmediateViolation(ViolationCategory.APP_EXIT)
-                } else {
+                if (viewModel.uiState.value !is UiState.InExam) {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
                 }
@@ -50,6 +65,8 @@ class ExamActivity : ComponentActivity() {
             viewModel.onSignal(Signal.ClipboardChanged)
         }
         clipboardManager?.addPrimaryClipChangedListener(clipListener)
+
+        registerDetectors()
 
         setContent {
             UjianAppTheme {
@@ -67,10 +84,53 @@ class ExamActivity : ComponentActivity() {
         }
     }
 
+    private fun registerDetectors() {
+        val main = Handler(Looper.getMainLooper())
+
+        // ponytail: without READ_PHONE_STATE (asked once in MainActivity) a call shows up as APP_EXIT; grant makes it INCOMING_CALL
+        if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
+            val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            if (Build.VERSION.SDK_INT >= 31) {
+                val cb = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                    override fun onCallStateChanged(state: Int) {
+                        if (state == TelephonyManager.CALL_STATE_RINGING) viewModel.onSignal(Signal.PhoneRinging)
+                    }
+                }
+                tm?.registerTelephonyCallback(mainExecutor, cb)
+                telephonyCallback = cb
+            } else {
+                @Suppress("DEPRECATION")
+                val l = object : PhoneStateListener() {
+                    @Deprecated("API 26-30 path")
+                    override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                        if (state == TelephonyManager.CALL_STATE_RINGING) viewModel.onSignal(Signal.PhoneRinging)
+                    }
+                }
+                @Suppress("DEPRECATION")
+                tm?.listen(l, PhoneStateListener.LISTEN_CALL_STATE)
+                telephonyCallback = l
+            }
+        }
+
+        (getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)?.let { cm ->
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onLost(network: Network) = viewModel.onSignal(Signal.NetworkLost)
+            }
+            // handler on main: the tracker is not thread-safe
+            cm.registerDefaultNetworkCallback(cb, main)
+            netCallback = cb
+        }
+
+        batteryReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = viewModel.onSignal(Signal.LowBattery)
+        }.also {
+            ContextCompat.registerReceiver(this, it, IntentFilter(Intent.ACTION_BATTERY_LOW), ContextCompat.RECEIVER_NOT_EXPORTED)
+        }
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         viewModel.onSignal(Signal.UserLeaveHint)
-        viewModel.triggerImmediateViolation(ViolationCategory.APP_EXIT)
 
         // Keep / bring ExamActivity back to front immediately
         try {
@@ -102,27 +162,33 @@ class ExamActivity : ComponentActivity() {
 
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
-        if (isInMultiWindowMode) {
-            viewModel.triggerImmediateViolation(ViolationCategory.SPLIT_SCREEN)
-        }
         viewModel.onSignal(Signal.MultiWindow(isInMultiWindowMode))
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        if (isInPictureInPictureMode) {
-            viewModel.triggerImmediateViolation(ViolationCategory.FLOATING_PIP)
-        }
         viewModel.onSignal(Signal.Pip(isInPictureInPictureMode))
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        viewModel.onSignal(Signal.ConfigRotation)
+        // also fires for screenLayout/smallestScreenSize; only a real orientation change is a rotation
+        if (newConfig.orientation != lastOrientation) {
+            lastOrientation = newConfig.orientation
+            viewModel.onSignal(Signal.ConfigRotation)
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
         clipListener?.let { clipboardManager?.removePrimaryClipChangedListener(it) }
+        netCallback?.let { (getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)?.unregisterNetworkCallback(it) }
+        batteryReceiver?.let { unregisterReceiver(it) }
+        val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        telephonyCallback?.let { t ->
+            // SDK check first: TelephonyCallback does not exist below API 31
+            if (Build.VERSION.SDK_INT >= 31) tm?.unregisterTelephonyCallback(t as TelephonyCallback)
+            else @Suppress("DEPRECATION") tm?.listen(t as PhoneStateListener, PhoneStateListener.LISTEN_NONE)
+        }
     }
 }

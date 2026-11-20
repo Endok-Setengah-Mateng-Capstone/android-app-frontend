@@ -30,8 +30,7 @@ class UjianApplication : Application(), ViewModelStoreOwner {
     lateinit var answerRepository: AnswerRepository // setter open for test injection
     lateinit var violationRepository: ViolationRepository // setter open for test injection
     lateinit var examRepository: ExamRepository // setter open for test injection
-    lateinit var alarmPlayer: IAlarmPlayer
-        private set
+    lateinit var alarmPlayer: IAlarmPlayer // setter open for test injection
 
     override fun onCreate() {
         super.onCreate()
