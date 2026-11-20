@@ -3,11 +3,15 @@ package id.sch.man3merangin.ujian.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import id.sch.man3merangin.ujian.UjianApplication
+import id.sch.man3merangin.ujian.data.crypto.Envelope
 import id.sch.man3merangin.ujian.data.crypto.ExamContent
 import id.sch.man3merangin.ujian.data.crypto.PackageCrypto
 import id.sch.man3merangin.ujian.data.crypto.Question
 import id.sch.man3merangin.ujian.data.crypto.WrongTokenException
+import id.sch.man3merangin.ujian.data.db.ExamPackageEntity
 import id.sch.man3merangin.ujian.data.db.ExamSessionEntity
+import id.sch.man3merangin.ujian.data.net.ApiException
+import id.sch.man3merangin.ujian.data.net.DeviceMismatchException
 import id.sch.man3merangin.ujian.exam.AutoSubmit
 import id.sch.man3merangin.ujian.exam.ExamOrder
 import id.sch.man3merangin.ujian.exam.ExamTimer
@@ -19,17 +23,43 @@ import id.sch.man3merangin.ujian.violation.ViolationCategory
 import id.sch.man3merangin.ujian.violation.ViolationTracker
 import id.sch.man3merangin.ujian.work.Heartbeat
 import id.sch.man3merangin.ujian.work.Scheduler
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 
 sealed interface UiState {
-    data class TokenEntry(val isLoading: Boolean = false, val error: String? = null) : UiState
-    data class Instruction(val examId: String, val title: String, val studentName: String, val nisn: String) : UiState
+    data class LoggedOut(val loading: Boolean = false, val error: String? = null) : UiState
+    data class ExamList(
+        val studentName: String,
+        val exams: List<ExamPackageEntity>,
+        val refreshing: Boolean = false
+    ) : UiState
+    data class TokenEntry(
+        val examId: String,
+        val title: String,
+        val window: WindowState,
+        val loading: Boolean = false,
+        val error: String? = null
+    ) : UiState
+    data class Instruction(
+        val examId: String,
+        val title: String,
+        val studentName: String,
+        val nisn: String,
+        val durationMinutes: Int,
+        val endAt: Long,
+        val content: ExamContent
+    ) : UiState
     data class InExam(
         val examId: String,
         val examTitle: String,
@@ -37,13 +67,13 @@ sealed interface UiState {
         val currentIndex: Int = 0,
         val selectedAnswers: Map<String, Set<String>> = emptyMap(),
         val doubtfulIndices: Set<Int> = emptySet(),
-        val remainingMs: Long = 90 * 60 * 1000L,
+        val remainingMs: Long = 0L,
         val activeViolation: Detected? = null,
         val violationCount: Int = 0,
         val maxViolations: Int = 3,
         val showSubmitConfirm: Boolean = false
     ) : UiState
-    data class Finished(
+    data class Submitted(
         val studentName: String,
         val nisn: String,
         val examTitle: String,
@@ -54,8 +84,7 @@ sealed interface UiState {
     ) : UiState
 }
 
-class ExamViewModel : ViewModel() {
-    private val app = UjianApplication.instance
+class ExamViewModel(private val app: UjianApplication = UjianApplication.instance) : ViewModel() {
     private val session = app.session
     private val db = app.database
     private val answerRepo = app.answerRepository
@@ -67,124 +96,143 @@ class ExamViewModel : ViewModel() {
     private val violationTracker = ViolationTracker()
     private val heartbeat = Heartbeat(app.api, answerRepo, clock, viewModelScope)
 
-    private val _uiState = MutableStateFlow<UiState>(UiState.TokenEntry())
+    private val _uiState = MutableStateFlow<UiState>(UiState.LoggedOut())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
-    private var activeExamId: String = "exam-bio-fikih-01"
-    private var examEndAtMs: Long = System.currentTimeMillis() + 90 * 60 * 1000L
+    private val nisn: String get() = session.nisn.orEmpty()
+    private var examEndAtMs: Long = 0L
     private var timerJob: Job? = null
 
+    // ExamTimer wants a blocking store; serve reads from memory and write through on IO.
+    private val timerSessions = HashMap<String, ExamSessionEntity>()
     private val sessionStore = object : SessionStore {
-        override fun get(examId: String, nisn: String): ExamSessionEntity? {
-            return kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
-                db.examSessionDao().get(examId, nisn)
-            }
-        }
+        override fun get(examId: String, nisn: String) = timerSessions["$examId:$nisn"]
         override fun put(session: ExamSessionEntity) {
-            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                db.examSessionDao().upsert(session)
-            }
+            timerSessions["${session.examId}:${session.nisn}"] = session
+            viewModelScope.launch(Dispatchers.IO) { db.examSessionDao().upsert(session) }
         }
     }
     private val examTimer = ExamTimer(clock = clock, store = sessionStore)
 
-    fun validateToken(nisn: String, roomSession: String, token: String) {
+    init {
+        if (session.isLoggedIn()) showList()
+    }
+
+    fun login(nisn: String, password: String) {
+        val id = nisn.trim()
+        if (id.isEmpty() || password.isEmpty()) {
+            _uiState.value = UiState.LoggedOut(error = "NISN dan kata sandi wajib diisi.")
+            return
+        }
+        _uiState.value = UiState.LoggedOut(loading = true)
         viewModelScope.launch {
-            _uiState.value = UiState.TokenEntry(isLoading = true)
-            try {
-                // Ensure packages are downloaded or use cached
-                examRepo.refresh()
-                val pkg = db.examPackageDao().getById(activeExamId)
-                    ?: db.examPackageDao().getAll().firstOrNull()
-
-                val envelope = if (pkg != null) {
-                    kotlinx.serialization.json.Json.decodeFromString(
-                        id.sch.man3merangin.ujian.data.crypto.Envelope.serializer(),
-                        pkg.envelopeJson
-                    )
-                } else {
-                    app.api.downloadPackage(activeExamId)
-                }
-
-                // Verify token locally via PBKDF2/AES-GCM (Token is NEVER sent to server)
-                val content = PackageCrypto.open(envelope, token.trim())
-
-                session.nisn = nisn
-                session.token = "session-valid-$nisn"
-                session.rememberToken(nisn, session.token!!)
+            val error = try {
+                val r = app.api.login(id, password)
+                session.nisn = r.nisn
+                session.token = r.sessionToken
+                session.studentName = r.name
+                session.rememberToken(r.nisn, r.sessionToken)
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                if (e.code == 401) "NISN atau kata sandi salah." else "Gagal masuk (${e.code})."
+            } catch (e: DeviceMismatchException) {
+                e.message
+            } catch (_: IOException) {
+                "Tidak dapat terhubung ke server. Periksa koneksi."
+            }
+            if (error != null) {
+                _uiState.value = UiState.LoggedOut(error = error)
+            } else {
                 Scheduler.pullNow(app)
-                session.studentName = "Ahmad Fauzan Al-Ghifari"
-
-                activeExamId = envelope.examId
-                examEndAtMs = envelope.endAt
-
-                _uiState.value = UiState.Instruction(
-                    examId = envelope.examId,
-                    title = envelope.title,
-                    studentName = session.studentName ?: "Ahmad Fauzan Al-Ghifari",
-                    nisn = nisn
-                )
-            } catch (_: WrongTokenException) {
-                _uiState.value = UiState.TokenEntry(error = "Token ujian salah atau tidak valid.")
-            } catch (e: Exception) {
-                _uiState.value = UiState.TokenEntry(error = e.message ?: "Terjadi kesalahan koneksi.")
+                showList()
             }
         }
     }
 
-    fun startExam(examId: String, examTitle: String) {
+    /** Shows cached published packages at once, then refreshes from the server (also syncs the trusted clock). */
+    fun showList() {
         viewModelScope.launch {
-            val pkg = db.examPackageDao().getById(examId)
-            val envelope = if (pkg != null) {
-                kotlinx.serialization.json.Json.decodeFromString(
-                    id.sch.man3merangin.ujian.data.crypto.Envelope.serializer(),
-                    pkg.envelopeJson
-                )
-            } else {
-                try {
-                    app.api.downloadPackage(examId)
-                } catch (e: java.io.IOException) {
-                    _uiState.value = UiState.TokenEntry(error = "Gagal mengunduh soal. Periksa koneksi.")
-                    return@launch
-                } catch (e: id.sch.man3merangin.ujian.data.net.ApiException) {
-                    _uiState.value = UiState.TokenEntry(error = "Gagal mengunduh soal (${e.code}).")
-                    return@launch
-                } catch (e: id.sch.man3merangin.ujian.data.net.DeviceMismatchException) {
-                    _uiState.value = UiState.TokenEntry(error = e.message)
-                    return@launch
-                }
-            }
-
-            // Fallback content or opened from envelope
-            // TODO(Task 9): token must come from TokenScreen; hard-coded token and empty fallback are interim
-            val content = try {
-                PackageCrypto.open(envelope, "MN3-9X4")
-            } catch (_: Exception) {
-                ExamContent(questions = emptyList())
-            }
-
-            // Deterministic student order
-            val arranged = ExamOrder.arrange(content, examId, session.nisn ?: "212210045")
-            val loadedAnswers = answerRepo.load(examId, session.nisn ?: "")
-
-            val currentNisn = session.nisn ?: "212210045"
-            val initialRemaining = examTimer.remainingMs(examId, currentNisn, examEndAtMs)
-
-            _uiState.value = UiState.InExam(
-                examId = examId,
-                examTitle = examTitle,
-                questions = arranged.questions,
-                currentIndex = 0,
-                selectedAnswers = loadedAnswers,
-                remainingMs = initialRemaining
-            )
-
-            // Start background sync & heartbeat
-            heartbeat.start(examId, currentNisn)
-            Scheduler.kickSyncNow(app)
-
-            startTimerCountdown(examId, currentNisn)
+            val name = session.studentName.orEmpty()
+            _uiState.value = UiState.ExamList(name, db.examPackageDao().getAllFlow().first(), refreshing = true)
+            examRepo.refresh()
+            val fresh = db.examPackageDao().getAllFlow().first()
+            // the student may have opened an exam while refreshing: do not yank them back to the list
+            if (_uiState.value is UiState.ExamList) _uiState.value = UiState.ExamList(name, fresh)
         }
+    }
+
+    fun openToken(pkg: ExamPackageEntity) {
+        _uiState.value = UiState.TokenEntry(pkg.examId, pkg.title, clock.windowState(pkg.startAt, pkg.endAt))
+    }
+
+    /** The token only derives the decryption key on the device; it is never sent to the server. */
+    fun submitToken(token: String) {
+        val s = _uiState.value as? UiState.TokenEntry ?: return
+        viewModelScope.launch {
+            _uiState.value = s.copy(loading = true, error = null)
+            val pkg = db.examPackageDao().getById(s.examId)
+            if (pkg == null) {
+                _uiState.value = s.copy(loading = false, error = "Paket ujian tidak ditemukan. Muat ulang daftar ujian.")
+                return@launch
+            }
+            val window = clock.windowState(pkg.startAt, pkg.endAt)
+            if (window != WindowState.OPEN) {
+                _uiState.value = s.copy(loading = false, window = window)
+                return@launch
+            }
+            _uiState.value = try {
+                val content = withContext(Dispatchers.Default) {
+                    val envelope = Json.decodeFromString(Envelope.serializer(), pkg.envelopeJson)
+                    PackageCrypto.open(envelope, token.trim())
+                }
+                UiState.Instruction(
+                    examId = pkg.examId,
+                    title = pkg.title,
+                    studentName = session.studentName.orEmpty(),
+                    nisn = nisn,
+                    durationMinutes = ((pkg.endAt - pkg.startAt) / 60_000L).toInt(),
+                    endAt = pkg.endAt,
+                    content = content
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: WrongTokenException) {
+                s.copy(loading = false, error = "Token salah")
+            } catch (_: Exception) {
+                s.copy(loading = false, error = "Paket ujian rusak. Hubungi pengawas.")
+            }
+        }
+    }
+
+    fun startExam() {
+        val s = _uiState.value as? UiState.Instruction ?: return
+        viewModelScope.launch {
+            val arranged = ExamOrder.arrange(s.content, s.examId, nisn)
+            val loadedAnswers = answerRepo.load(s.examId, nisn)
+            withContext(Dispatchers.IO) { db.examSessionDao().get(s.examId, nisn) }
+                ?.let { timerSessions["${s.examId}:$nisn"] = it }
+            examEndAtMs = s.endAt
+            _uiState.value = UiState.InExam(
+                examId = s.examId,
+                examTitle = s.title,
+                questions = arranged.questions,
+                selectedAnswers = loadedAnswers,
+                remainingMs = examTimer.remainingMs(s.examId, nisn, examEndAtMs)
+            )
+            heartbeat.start(s.examId, nisn)
+            Scheduler.kickSyncNow(app)
+            startTimerCountdown(s.examId, nisn)
+        }
+    }
+
+    /** Clears the active student only; DB rows and per-NISN session tokens stay for the outbox. */
+    fun logout() {
+        timerJob?.cancel()
+        heartbeat.stop()
+        session.clear()
+        _uiState.value = UiState.LoggedOut()
     }
 
     private fun startTimerCountdown(examId: String, nisn: String) {
@@ -224,10 +272,10 @@ class ExamViewModel : ViewModel() {
         val updatedMap = state.selectedAnswers + (questionId to newSelections)
         _uiState.value = state.copy(selectedAnswers = updatedMap)
 
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val nisn = session.nisn ?: "212210045"
+        val owner = nisn
+        viewModelScope.launch(Dispatchers.IO) {
             try {
-                answerRepo.save(state.examId, nisn, questionId, newSelections)
+                answerRepo.save(state.examId, owner, questionId, newSelections)
                 Scheduler.enqueueSync(app)
             } catch (e: Exception) {
                 android.util.Log.e("ExamViewModel", "Failed to save answer", e)
@@ -259,10 +307,10 @@ class ExamViewModel : ViewModel() {
 
     fun confirmSubmit() {
         val state = _uiState.value as? UiState.InExam ?: return
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val nisn = session.nisn ?: "212210045"
+        val owner = nisn
+        viewModelScope.launch(Dispatchers.IO) {
             try {
-                answerRepo.submit(state.examId, nisn)
+                answerRepo.submit(state.examId, owner)
                 Scheduler.kickSyncNow(app)
             } catch (e: Exception) {
                 android.util.Log.e("ExamViewModel", "Failed to submit exam", e)
@@ -277,14 +325,11 @@ class ExamViewModel : ViewModel() {
 
         val state = _uiState.value as? UiState.InExam
         val answeredCount = state?.selectedAnswers?.count { it.value.isNotEmpty() } ?: 0
-        val nisn = session.nisn ?: "212210045"
-        val studentName = session.studentName ?: "Ahmad Fauzan Al-Ghifari"
-        val title = state?.examTitle ?: "Biologi & Fikih Lingkungan"
 
-        _uiState.value = UiState.Finished(
-            studentName = studentName,
+        _uiState.value = UiState.Submitted(
+            studentName = session.studentName.orEmpty(),
             nisn = nisn,
-            examTitle = title,
+            examTitle = state?.examTitle.orEmpty(),
             answeredCount = answeredCount,
             receiptCode = "TRX-MN3-2024-${(1000000..9999999).random()}",
             timestampWib = "16 Nov 2026, 09:15:22 WIB",
@@ -313,10 +358,10 @@ class ExamViewModel : ViewModel() {
                         activeViolation = d,
                         violationCount = newCount
                     )
-                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                        val nisn = session.nisn ?: "212210045"
+                    val owner = nisn
+                    viewModelScope.launch(Dispatchers.IO) {
                         try {
-                            violationRepo.record(currentState.examId, nisn, d, qNo)
+                            violationRepo.record(currentState.examId, owner, d, qNo)
                             Scheduler.enqueueSync(app)
                         } catch (e: Exception) {
                             android.util.Log.e("ExamViewModel", "Failed to record violation", e)
@@ -328,10 +373,10 @@ class ExamViewModel : ViewModel() {
                 val currentState = _uiState.value
                 if (currentState is UiState.InExam) {
                     val qNo = currentState.questions.getOrNull(currentState.currentIndex)?.no ?: 1
-                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                        val nisn = session.nisn ?: "212210045"
+                    val owner = nisn
+                    viewModelScope.launch(Dispatchers.IO) {
                         try {
-                            violationRepo.record(currentState.examId, nisn, d, qNo)
+                            violationRepo.record(currentState.examId, owner, d, qNo)
                         } catch (e: Exception) {
                             android.util.Log.e("ExamViewModel", "Failed to record violation", e)
                         }
@@ -358,10 +403,10 @@ class ExamViewModel : ViewModel() {
                 activeViolation = d,
                 violationCount = newCount
             )
-            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                val nisn = session.nisn ?: "212210045"
+            val owner = nisn
+            viewModelScope.launch(Dispatchers.IO) {
                 try {
-                    violationRepo.record(state.examId, nisn, d, qNo)
+                    violationRepo.record(state.examId, owner, d, qNo)
                     Scheduler.enqueueSync(app)
                 } catch (e: Exception) {
                     android.util.Log.e("ExamViewModel", "Failed to record violation", e)
@@ -375,10 +420,5 @@ class ExamViewModel : ViewModel() {
         violationTracker.resetFocusLost()
         val state = _uiState.value as? UiState.InExam ?: return
         _uiState.value = state.copy(activeViolation = null)
-    }
-
-    fun resetToTokenEntry() {
-        session.clear()
-        _uiState.value = UiState.TokenEntry()
     }
 }

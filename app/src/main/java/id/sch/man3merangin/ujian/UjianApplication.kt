@@ -1,6 +1,8 @@
 package id.sch.man3merangin.ujian
 
 import android.app.Application
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import android.preference.PreferenceManager
 import id.sch.man3merangin.ujian.data.AnswerRepository
 import id.sch.man3merangin.ujian.data.DeviceId
@@ -16,17 +18,17 @@ import id.sch.man3merangin.ujian.violation.AlarmPlayer
 import id.sch.man3merangin.ujian.violation.IAlarmPlayer
 import id.sch.man3merangin.ujian.work.Scheduler
 
-class UjianApplication : Application() {
+class UjianApplication : Application(), ViewModelStoreOwner {
+    // Shared by MainActivity and ExamActivity so the exam flow state survives the activity switch.
+    override val viewModelStore = ViewModelStore()
+
     lateinit var database: AppDatabase // setter open for test injection
     lateinit var session: Session
         private set
-    lateinit var clock: TrustedClock
-        private set
+    lateinit var clock: TrustedClock // setter open for test injection
     lateinit var api: ExamApi // setter open for test injection
-    lateinit var answerRepository: AnswerRepository
-        private set
-    lateinit var violationRepository: ViolationRepository
-        private set
+    lateinit var answerRepository: AnswerRepository // setter open for test injection
+    lateinit var violationRepository: ViolationRepository // setter open for test injection
     lateinit var examRepository: ExamRepository // setter open for test injection
     lateinit var alarmPlayer: IAlarmPlayer
         private set

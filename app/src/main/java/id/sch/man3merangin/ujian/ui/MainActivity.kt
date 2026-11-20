@@ -4,58 +4,33 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import id.sch.man3merangin.ujian.ui.screens.ExamInstructionScreen
-import id.sch.man3merangin.ujian.ui.screens.TokenEntryScreen
+import androidx.lifecycle.ViewModelProvider
+import id.sch.man3merangin.ujian.UjianApplication
 import id.sch.man3merangin.ujian.ui.theme.UjianAppTheme
 
-class MainActivity : ComponentActivity() {
-    private val viewModel: ExamViewModel by viewModels()
+/** One ViewModel per process (owned by the Application) so MainActivity and ExamActivity share the flow state. */
+internal fun ComponentActivity.examViewModel(): ExamViewModel =
+    ViewModelProvider(application as UjianApplication)[ExamViewModel::class.java]
 
+class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val viewModel = examViewModel()
 
         setContent {
             UjianAppTheme {
                 val state by viewModel.uiState.collectAsState()
-
-                when (val current = state) {
-                    is UiState.TokenEntry -> {
-                        TokenEntryScreen(
-                            isLoading = current.isLoading,
-                            errorMessage = current.error,
-                            onValidate = { nisn, session, token ->
-                                viewModel.validateToken(nisn, session, token)
-                            }
-                        )
-                    }
-
-                    is UiState.Instruction -> {
-                        ExamInstructionScreen(
-                            studentName = current.studentName,
-                            nisn = current.nisn,
-                            examTitle = current.title,
-                            onStartExam = {
-                                val intent = Intent(this, ExamActivity::class.java).apply {
-                                    putExtra("exam_id", current.examId)
-                                    putExtra("exam_title", current.title)
-                                }
-                                startActivity(intent)
-                                finish()
-                            }
-                        )
-                    }
-
-                    else -> {
-                        TokenEntryScreen(
-                            onValidate = { nisn, session, token ->
-                                viewModel.validateToken(nisn, session, token)
-                            }
-                        )
+                val inExam = state is UiState.InExam || state is UiState.Submitted
+                LaunchedEffect(inExam) {
+                    if (inExam) {
+                        startActivity(Intent(this@MainActivity, ExamActivity::class.java))
+                        finish()
                     }
                 }
+                ExamApp(viewModel)
             }
         }
     }

@@ -13,7 +13,7 @@ class Session(private val prefs: SharedPreferences) {
         set(value) = prefs.edit().putString("session_token", value).apply()
 
     var studentName: String?
-        get() = prefs.getString("session_student_name", "Ahmad Fauzan Al-Ghifari")
+        get() = prefs.getString("session_student_name", null)
         set(value) = prefs.edit().putString("session_student_name", value).apply()
 
     // ponytail: plain prefs, move to EncryptedSharedPreferences/Keystore if threat model needs it

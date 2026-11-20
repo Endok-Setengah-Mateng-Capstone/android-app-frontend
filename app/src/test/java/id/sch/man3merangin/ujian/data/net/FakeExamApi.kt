@@ -13,6 +13,10 @@ class FakeExamApi : ExamApi {
     var shouldThrow409: Boolean = false
     val receivedSyncItems = mutableListOf<SyncItem>()
     var readyCount = 0
+    var token = "MN3-9X4"
+    var startAt: Long = System.currentTimeMillis() - 3600_000L
+    var endAt: Long = System.currentTimeMillis() + 7200_000L
+    var listed = true
 
     val sampleContent = ExamContent(
         questions = listOf(
@@ -21,6 +25,7 @@ class FakeExamApi : ExamApi {
                 no = 1,
                 text = "Perhatikan ekosistem rawa gambut di Muara Siau Merangin. Manakah faktor pembatas utama yang mempengaruhi laju dekomposisi bahan organik di lapisan anaerobik?",
                 type = QuestionType.SINGLE,
+                points = 2.5,
                 options = listOf(
                     Option("a", "Tingkat keasaman (pH) rendah dan keterbatasan oksigen terlarut"),
                     Option("b", "Kandungan mineral nitrogen anorganik yang terlalu pekat"),
@@ -57,18 +62,16 @@ class FakeExamApi : ExamApi {
         shuffleOptions = false
     )
 
-    private val sampleEnvelope: Envelope by lazy {
-        PackageCrypto.seal(
-            content = sampleContent,
-            examId = "exam-bio-fikih-01",
-            title = "Biologi & Fikih Lingkungan - Semester Ganjil",
-            startAt = System.currentTimeMillis() - 3600_000L,
-            endAt = System.currentTimeMillis() + 7200_000L,
-            token = "MN3-9X4",
-            saltB64 = "c2FsdHNhbHRzYWx0MTIzNA==",
-            iterations = 10_000
-        )
-    }
+    private fun sampleEnvelope(): Envelope = PackageCrypto.seal(
+        content = sampleContent,
+        examId = "exam-bio-fikih-01",
+        title = "Biologi & Fikih Lingkungan",
+        startAt = startAt,
+        endAt = endAt,
+        token = token,
+        saltB64 = "c2FsdHNhbHRzYWx0MTIzNA==",
+        iterations = 10_000
+    )
 
     override suspend fun login(nisn: String, password: String): LoginResult {
         if (password == "wrong") throw ApiException(401, "Password salah")
@@ -79,19 +82,11 @@ class FakeExamApi : ExamApi {
         )
     }
 
-    override suspend fun listExams(): List<ExamSummary> {
-        return listOf(
-            ExamSummary(
-                examId = "exam-bio-fikih-01",
-                title = "Biologi & Fikih Lingkungan",
-                version = 1,
-                startAt = System.currentTimeMillis() - 3600_000L,
-                endAt = System.currentTimeMillis() + 7200_000L
-            )
-        )
-    }
+    override suspend fun listExams(): List<ExamSummary> =
+        if (!listed) emptyList()
+        else listOf(ExamSummary("exam-bio-fikih-01", "Biologi & Fikih Lingkungan", 1, startAt, endAt))
 
-    override suspend fun downloadPackage(examId: String): Envelope = sampleEnvelope
+    override suspend fun downloadPackage(examId: String): Envelope = sampleEnvelope()
 
     override suspend fun sync(batch: List<SyncItem>, sessionToken: String): SyncResult {
         if (shouldThrow409) throw DeviceMismatchException()

@@ -18,23 +18,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -53,33 +47,32 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import id.sch.man3merangin.ujian.time.WindowState
 import id.sch.man3merangin.ujian.ui.theme.MonoStyle
 import id.sch.man3merangin.ujian.ui.theme.Space
 import id.sch.man3merangin.ujian.ui.theme.TapTarget
 
-@OptIn(ExperimentalMaterial3Api::class)
+internal fun windowMessage(window: WindowState): String? = when (window) {
+    WindowState.OPEN -> null
+    WindowState.BEFORE -> "Ujian belum dimulai"
+    WindowState.ENDED -> "Ujian sudah berakhir"
+    WindowState.NOT_SYNCED -> "Jam belum tersinkron, sambungkan internet sekali"
+}
+
 @Composable
 fun TokenEntryScreen(
-    initialNisn: String = "212210045",
-    initialToken: String = "MN3-9X4",
-    isLoading: Boolean = false,
-    errorMessage: String? = null,
-    onValidate: (nisn: String, session: String, token: String) -> Unit
+    examTitle: String,
+    window: WindowState,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onSubmit: (token: String) -> Unit,
+    onBack: () -> Unit
 ) {
-    var nisn by remember { mutableStateOf(initialNisn) }
-    var token by remember { mutableStateOf(initialToken) }
-
-    val sessions = listOf(
-        "XII IPA 1 — Pagi (07.30 - 09.30 WIB)",
-        "XII IPA 2 — Pagi (07.30 - 09.30 WIB)",
-        "XII IPS 1 — Siang (10.00 - 12.00 WIB)",
-        "XII Keagamaan — Siang (10.00 - 12.00 WIB)"
-    )
-    var selectedSession by remember { mutableStateOf(sessions[0]) }
-    var sessionExpanded by remember { mutableStateOf(false) }
-
+    // Token is case-sensitive and chosen by the teacher: no uppercasing, no length cap, no character filter.
+    var token by remember { mutableStateOf("") }
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
+    val blocked = windowMessage(window)
 
     Column(
         modifier = Modifier
@@ -92,13 +85,13 @@ fun TokenEntryScreen(
         IconBadge(Icons.Default.School, size = 72.dp)
         Spacer(Modifier.size(Space.m))
         Text(
-            "Ujian MAN 3 Merangin",
+            examTitle,
             style = MaterialTheme.typography.titleLarge,
             color = colors.onBackground,
             textAlign = TextAlign.Center
         )
         Text(
-            "Masukkan NISN dan token dari pengawas.",
+            "Masukkan token dari pengawas.",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -116,60 +109,19 @@ fun TokenEntryScreen(
                 modifier = Modifier.padding(Space.l),
                 verticalArrangement = Arrangement.spacedBy(Space.l)
             ) {
-                OutlinedTextField(
-                    value = nisn,
-                    onValueChange = { nisn = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("NISN") },
-                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
-                    placeholder = { Text("Contoh: 212210045") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.small
-                )
-
-                ExposedDropdownMenuBox(
-                    expanded = sessionExpanded,
-                    onExpandedChange = { sessionExpanded = !sessionExpanded }
-                ) {
-                    OutlinedTextField(
-                        value = selectedSession,
-                        onValueChange = {},
-                        readOnly = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .menuAnchor(MenuAnchorType.PrimaryNotEditable),
-                        label = { Text("Sesi ujian") },
-                        leadingIcon = { Icon(Icons.Default.CalendarToday, contentDescription = null) },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = sessionExpanded) },
-                        shape = MaterialTheme.shapes.small
-                    )
-                    ExposedDropdownMenu(
-                        expanded = sessionExpanded,
-                        onDismissRequest = { sessionExpanded = false }
-                    ) {
-                        sessions.forEach { s ->
-                            DropdownMenuItem(
-                                text = { Text(s, style = MaterialTheme.typography.bodyMedium) },
-                                modifier = Modifier.heightIn(min = TapTarget),
-                                onClick = {
-                                    selectedSession = s
-                                    sessionExpanded = false
-                                }
-                            )
-                        }
-                    }
-                }
-
                 Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                     OutlinedTextField(
                         value = token,
-                        onValueChange = { token = it.uppercase().take(10) },
-                        modifier = Modifier.fillMaxWidth(),
+                        onValueChange = { token = it },
+                        modifier = Modifier.fillMaxWidth().testTag("token"),
                         label = { Text("Token ujian") },
                         leadingIcon = { Icon(Icons.Default.Key, contentDescription = null) },
                         textStyle = MonoStyle.copy(fontSize = MaterialTheme.typography.titleMedium.fontSize),
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Ascii
+                        ),
                         singleLine = true,
                         shape = MaterialTheme.shapes.small,
                         supportingText = { Text("Token ada pada pengawas ruang.") }
@@ -178,9 +130,7 @@ fun TokenEntryScreen(
                         onClick = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             val clip = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
-                            if (!clip.isNullOrBlank()) {
-                                token = clip.trim().uppercase()
-                            }
+                            if (!clip.isNullOrBlank()) token = clip.trim()
                         },
                         modifier = Modifier
                             .align(Alignment.End)
@@ -208,9 +158,10 @@ fun TokenEntryScreen(
                     )
                 }
 
-                if (!errorMessage.isNullOrBlank()) {
+                val message = blocked ?: errorMessage
+                if (!message.isNullOrBlank()) {
                     Text(
-                        text = errorMessage,
+                        text = message,
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.error,
                         modifier = Modifier
@@ -221,11 +172,12 @@ fun TokenEntryScreen(
                 }
 
                 Button(
-                    onClick = { onValidate(nisn, selectedSession, token) },
-                    enabled = !isLoading && nisn.isNotBlank() && token.isNotBlank(),
+                    onClick = { onSubmit(token.trim()) },
+                    enabled = blocked == null && !isLoading && token.isNotBlank(),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = TapTarget),
+                        .heightIn(min = TapTarget)
+                        .testTag("tokenSubmit"),
                     shape = MaterialTheme.shapes.small
                 ) {
                     if (isLoading) {
@@ -241,6 +193,10 @@ fun TokenEntryScreen(
                         Spacer(Modifier.width(Space.s))
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
+                }
+
+                TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth().heightIn(min = TapTarget)) {
+                    Text("Kembali ke daftar ujian")
                 }
             }
         }

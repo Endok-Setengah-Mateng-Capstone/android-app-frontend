@@ -45,8 +45,8 @@ import id.sch.man3merangin.ujian.ui.theme.TapTarget
 
 @Composable
 fun ExamFinishedReceiptScreen(
-    studentName: String = "Ahmad Fauzan Al-Ghifari",
-    nisn: String = "212210045",
+    studentName: String,
+    nisn: String,
     examTitle: String = "Biologi & Fikih Lingkungan",
     answeredCount: Int = 40,
     receiptCode: String = "TRX-MN3-2024-8849201",

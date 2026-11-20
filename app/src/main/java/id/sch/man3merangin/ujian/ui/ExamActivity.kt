@@ -9,24 +9,21 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
-import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import id.sch.man3merangin.ujian.ui.screens.ExamFinishedReceiptScreen
-import id.sch.man3merangin.ujian.ui.screens.QuestionScreen
-import id.sch.man3merangin.ujian.ui.screens.SubmitConfirmationDialog
-import id.sch.man3merangin.ujian.ui.screens.ViolationWarningDialog
 import id.sch.man3merangin.ujian.ui.theme.UjianAppTheme
 import id.sch.man3merangin.ujian.violation.Signal
 import id.sch.man3merangin.ujian.violation.ViolationCategory
 
 class ExamActivity : ComponentActivity() {
-    private val viewModel: ExamViewModel by viewModels()
+    private lateinit var viewModel: ExamViewModel
     private var clipboardManager: ClipboardManager? = null
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        viewModel = examViewModel()
 
         // FLAG_SECURE blocks screenshots, screen recording and the recents thumbnail
         window.setFlags(
@@ -54,82 +51,18 @@ class ExamActivity : ComponentActivity() {
         }
         clipboardManager?.addPrimaryClipChangedListener(clipListener)
 
-        val examId = intent.getStringExtra("exam_id") ?: "exam-bio-fikih-01"
-        val examTitle = intent.getStringExtra("exam_title") ?: "Biologi & Fikih Lingkungan"
-
-        viewModel.startExam(examId, examTitle)
-
         setContent {
             UjianAppTheme {
                 val state by viewModel.uiState.collectAsState()
-
-                when (val current = state) {
-                    is UiState.InExam -> {
-                        QuestionScreen(
-                            examTitle = current.examTitle,
-                            questions = current.questions,
-                            currentIndex = current.currentIndex,
-                            selectedAnswers = current.selectedAnswers,
-                            doubtfulIndices = current.doubtfulIndices,
-                            remainingMs = current.remainingMs,
-                            onOptionSelected = { qId, optId, isMulti ->
-                                viewModel.selectOption(qId, optId, isMulti)
-                            },
-                            onToggleDoubtful = { idx ->
-                                viewModel.toggleDoubtful(idx)
-                            },
-                            onNavigateIndex = { idx ->
-                                viewModel.navigateQuestion(idx)
-                            },
-                            onRequestSubmit = {
-                                viewModel.showSubmitConfirmation(true)
-                            }
-                        )
-
-                        current.activeViolation?.let { violation ->
-                            ViolationWarningDialog(
-                                detected = violation,
-                                violationCount = current.violationCount,
-                                maxViolations = current.maxViolations,
-                                onDismiss = { viewModel.dismissViolation() }
-                            )
-                        }
-
-                        if (current.showSubmitConfirm) {
-                            val answeredCount = current.selectedAnswers.count { it.value.isNotEmpty() }
-                            SubmitConfirmationDialog(
-                                totalQuestions = current.questions.size,
-                                answeredCount = answeredCount,
-                                doubtfulCount = current.doubtfulIndices.size,
-                                onConfirmSubmit = {
-                                    viewModel.showSubmitConfirmation(false)
-                                    viewModel.confirmSubmit()
-                                },
-                                onDismiss = {
-                                    viewModel.showSubmitConfirmation(false)
-                                }
-                            )
-                        }
+                val inExam = state is UiState.InExam || state is UiState.Submitted
+                // Logout (or a restarted process with no exam in memory) goes back to the login/list flow.
+                LaunchedEffect(inExam) {
+                    if (!inExam) {
+                        startActivity(Intent(this@ExamActivity, MainActivity::class.java))
+                        finish()
                     }
-
-                    is UiState.Finished -> {
-                        ExamFinishedReceiptScreen(
-                            studentName = current.studentName,
-                            nisn = current.nisn,
-                            examTitle = current.examTitle,
-                            answeredCount = current.answeredCount,
-                            receiptCode = current.receiptCode,
-                            timestampWib = current.timestampWib,
-                            checksumSha256 = current.checksumSha256,
-                            onExitSession = {
-                                viewModel.resetToTokenEntry()
-                                finish()
-                            }
-                        )
-                    }
-
-                    else -> {}
                 }
+                ExamApp(viewModel)
             }
         }
     }
