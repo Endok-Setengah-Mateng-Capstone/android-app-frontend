@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
@@ -47,6 +49,8 @@ sealed interface UiState {
     data class TokenEntry(
         val examId: String,
         val title: String,
+        val startAt: Long,
+        val endAt: Long,
         val window: WindowState,
         val loading: Boolean = false,
         val error: String? = null
@@ -71,7 +75,8 @@ sealed interface UiState {
         val activeViolation: Detected? = null,
         val violationCount: Int = 0,
         val maxViolations: Int = 3,
-        val showSubmitConfirm: Boolean = false
+        val showSubmitConfirm: Boolean = false,
+        val message: String? = null
     ) : UiState
     data class Submitted(
         val studentName: String,
@@ -93,7 +98,7 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
     private val clock = app.clock
     private val alarm = app.alarmPlayer
 
-    private val violationTracker = ViolationTracker()
+    private var violationTracker = ViolationTracker()
     private val heartbeat = Heartbeat(app.api, answerRepo, clock, viewModelScope)
 
     private val _uiState = MutableStateFlow<UiState>(UiState.LoggedOut())
@@ -102,6 +107,9 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
     private val nisn: String get() = session.nisn.orEmpty()
     private var examEndAtMs: Long = 0L
     private var timerJob: Job? = null
+    private var tokenTicker: Job? = null
+    // Every answer save and the submit go through this lock in call order, so a stale write never lands last.
+    private val writes = Mutex()
 
     // ExamTimer wants a blocking store; serve reads from memory and write through on IO.
     private val timerSessions = HashMap<String, ExamSessionEntity>()
@@ -141,6 +149,8 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
                 e.message
             } catch (_: IOException) {
                 "Tidak dapat terhubung ke server. Periksa koneksi."
+            } catch (_: Exception) {
+                "Gagal masuk. Coba lagi."
             }
             if (error != null) {
                 _uiState.value = UiState.LoggedOut(error = error)
@@ -164,7 +174,18 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
     }
 
     fun openToken(pkg: ExamPackageEntity) {
-        _uiState.value = UiState.TokenEntry(pkg.examId, pkg.title, clock.windowState(pkg.startAt, pkg.endAt))
+        _uiState.value = UiState.TokenEntry(
+            pkg.examId, pkg.title, pkg.startAt, pkg.endAt, clock.windowState(pkg.startAt, pkg.endAt)
+        )
+        tokenTicker?.cancel()
+        tokenTicker = viewModelScope.launch {
+            while (isActive) {
+                delay(1000L)
+                val t = _uiState.value as? UiState.TokenEntry ?: break
+                val w = clock.windowState(t.startAt, t.endAt)
+                if (w != t.window) _uiState.value = t.copy(window = w)
+            }
+        }
     }
 
     /** The token only derives the decryption key on the device; it is never sent to the server. */
@@ -230,7 +251,10 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
     /** Clears the active student only; DB rows and per-NISN session tokens stay for the outbox. */
     fun logout() {
         timerJob?.cancel()
+        tokenTicker?.cancel()
         heartbeat.stop()
+        violationTracker = ViolationTracker()
+        timerSessions.clear()
         session.clear()
         _uiState.value = UiState.LoggedOut()
     }
@@ -273,12 +297,21 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
         _uiState.value = state.copy(selectedAnswers = updatedMap)
 
         val owner = nisn
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                answerRepo.save(state.examId, owner, questionId, newSelections)
-                Scheduler.enqueueSync(app)
-            } catch (e: Exception) {
-                android.util.Log.e("ExamViewModel", "Failed to save answer", e)
+        viewModelScope.launch {
+            writes.withLock {
+                try {
+                    answerRepo.save(state.examId, owner, questionId, newSelections)
+                    Scheduler.enqueueSync(app)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.e("ExamViewModel", "Failed to save answer", e)
+                    // show what is really stored instead of an answer that was never saved
+                    val stored = answerRepo.load(state.examId, owner)
+                    (_uiState.value as? UiState.InExam)?.let {
+                        _uiState.value = it.copy(selectedAnswers = stored, message = "Jawaban gagal disimpan")
+                    }
+                }
             }
         }
     }
@@ -308,15 +341,33 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
     fun confirmSubmit() {
         val state = _uiState.value as? UiState.InExam ?: return
         val owner = nisn
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                answerRepo.submit(state.examId, owner)
-                Scheduler.kickSyncNow(app)
-            } catch (e: Exception) {
-                android.util.Log.e("ExamViewModel", "Failed to submit exam", e)
+        viewModelScope.launch {
+            // queued behind pending answer saves; Submitted only once the SUBMIT row is really stored
+            val ok = writes.withLock {
+                try {
+                    answerRepo.submit(state.examId, owner)
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.e("ExamViewModel", "Failed to submit exam", e)
+                    false
+                }
             }
-            finishExam()
+            if (ok) {
+                Scheduler.kickSyncNow(app)
+                finishExam()
+            } else {
+                (_uiState.value as? UiState.InExam)?.let {
+                    _uiState.value = it.copy(message = "Gagal mengumpulkan, coba lagi")
+                }
+            }
         }
+    }
+
+    fun dismissMessage() {
+        val state = _uiState.value as? UiState.InExam ?: return
+        _uiState.value = state.copy(message = null)
     }
 
     private fun finishExam() {

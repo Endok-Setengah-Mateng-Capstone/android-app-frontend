@@ -1,5 +1,7 @@
 package id.sch.man3merangin.ujian.ui
 
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOn
@@ -67,11 +69,14 @@ class ExamFlowTest {
         rule.setContent { UjianAppTheme { ExamApp(vm) } }
     }
 
+    // the condition must idle the main looper itself, or coroutines resuming on Main never run
+    private fun waitFor(cond: () -> Boolean) = rule.waitUntil(30_000) { rule.waitForIdle(); cond() }
+
     private fun waitText(text: String, substring: Boolean = false) =
-        rule.waitUntil(30_000) { rule.onAllNodesWithText(text, substring).fetchSemanticsNodes().isNotEmpty() }
+        waitFor { rule.onAllNodesWithText(text, substring).fetchSemanticsNodes().isNotEmpty() }
 
     private fun waitGone(text: String) =
-        rule.waitUntil(30_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
+        waitFor { rule.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
 
     private fun login(nisn: String = "212210045", password: String = "rahasia") {
         rule.onNodeWithTag("nisn").performTextInput(nisn)
@@ -132,8 +137,15 @@ class ExamFlowTest {
         openExam()
         enterToken("salah-total")
         waitText("Token salah")
+        repeat(2) {
+            rule.onNodeWithTag("tokenSubmit").performScrollTo().performClick()
+            waitFor { (vm.uiState.value as? UiState.TokenEntry)?.let { !it.loading && it.error != null } == true }
+        }
         rule.onNodeWithTag("token").assertExists()
         assertTrue(vm.uiState.value is UiState.TokenEntry)
+        assertEquals(0, runBlocking { db.outboxDao().count() })
+        assertTrue(runBlocking { db.answerDao().forUser("exam-bio-fikih-01", "212210045") }.isEmpty())
+        rule.onAllNodesWithText(q1a).assertCountEquals(0)
     }
 
     @Test fun multiChoiceAllowsSeveralAndPersists() {
@@ -147,7 +159,7 @@ class ExamFlowTest {
         rule.onNodeWithText(q2d).performClick()
         rule.onNodeWithText(q2a).assertIsOn()
         rule.onNodeWithText(q2d).assertIsOn()
-        rule.waitUntil(30_000) { storedAnswer("212210045", "q2") == "a,d" }
+        waitFor { storedAnswer("212210045", "q2") == "a,d" }
     }
 
     @Test fun userBDoesNotSeeUserAAnswers() {
@@ -156,7 +168,7 @@ class ExamFlowTest {
         startExam()
         rule.onNodeWithText(q1a).performClick()
         rule.onNodeWithText(q1a).assertIsSelected()
-        rule.waitUntil(30_000) { storedAnswer("A", "q1") == "a" }
+        waitFor { storedAnswer("A", "q1") == "a" }
 
         rule.runOnUiThread { vm.logout() }
         waitText("Masuk")
@@ -176,7 +188,7 @@ class ExamFlowTest {
         waitText("Kumpulkan sekarang")
         rule.onNodeWithText("Saya sudah memeriksa jawaban dan siap mengumpulkan.").performClick()
         rule.onNodeWithText("Kumpulkan sekarang").performClick()
-        rule.waitUntil(30_000) { vm.uiState.value is UiState.Submitted }
+        waitFor { vm.uiState.value is UiState.Submitted }
         val kinds = runBlocking { db.outboxDao().pending("212210045", 50).map { it.kind } }
         assertTrue("SUBMIT" in kinds)
         assertTrue("ANSWER" in kinds)
@@ -199,5 +211,109 @@ class ExamFlowTest {
         waitText("Belum ada ujian")
         waitGone(title)
         assertTrue(runBlocking { db.examPackageDao().getAll() }.isNotEmpty()) // package kept
+    }
+
+    @Test fun rapidTapsPersistLastSelection() {
+        var first = true
+        // the first write is slow: unserialized writes would commit it last and overwrite the newer selection
+        app.answerRepository = AnswerRepository(db, uuid = {
+            if (first) { first = false; Thread.sleep(400) }
+            java.util.UUID.randomUUID().toString()
+        })
+        launch()
+        login()
+        startExam()
+        rule.runOnUiThread {
+            vm.selectOption("q2", "a", true)
+            vm.selectOption("q2", "d", true)
+            vm.selectOption("q2", "b", true)
+        }
+        waitFor { storedAnswer("212210045", "q2") == "a,b,d" }
+        Thread.sleep(800) // a late stale write would land here
+        assertEquals("a,b,d", storedAnswer("212210045", "q2"))
+    }
+
+    @Test fun submitFailureStaysInExamAndShowsError() {
+        var failing = false
+        app.answerRepository = AnswerRepository(db, uuid = {
+            if (failing) error("disk full")
+            java.util.UUID.randomUUID().toString()
+        })
+        launch()
+        login()
+        startExam()
+        failing = true
+        rule.runOnUiThread { vm.confirmSubmit() }
+        waitText("Gagal mengumpulkan, coba lagi")
+        assertTrue(vm.uiState.value is UiState.InExam)
+        assertEquals(0, runBlocking { db.outboxDao().pending("212210045", 50) }.count { it.kind == "SUBMIT" })
+    }
+
+    @Test fun submitWaitsForPendingSave() {
+        var first = true
+        app.answerRepository = AnswerRepository(db, uuid = {
+            if (first) { first = false; Thread.sleep(400) }
+            java.util.UUID.randomUUID().toString()
+        })
+        launch()
+        login()
+        startExam()
+        rule.runOnUiThread {
+            vm.selectOption("q1", "a", false)
+            vm.confirmSubmit()
+        }
+        waitFor { vm.uiState.value is UiState.Submitted }
+        val rows = runBlocking { db.outboxDao().pending("212210045", 50) }
+        val answer = rows.single { it.kind == "ANSWER" }
+        val submit = rows.single { it.kind == "SUBMIT" }
+        assertTrue(answer.createdAt <= submit.createdAt)
+    }
+
+    @Test fun saveFailureRevertsSelectionAndShowsMessage() {
+        var failing = false
+        app.answerRepository = AnswerRepository(db, uuid = {
+            if (failing) error("disk full")
+            java.util.UUID.randomUUID().toString()
+        })
+        launch()
+        login()
+        startExam()
+        failing = true
+        rule.onNodeWithText(q1a).performClick()
+        waitText("Jawaban gagal disimpan")
+        rule.onNodeWithText(q1a).assertIsNotSelected()
+        assertEquals(null, storedAnswer("212210045", "q1"))
+    }
+
+    @Test fun tokenScreenEnablesWhenWindowOpens() {
+        var elapsed = 1000L
+        val clock = TrustedClock(elapsed = { elapsed }, store = MemoryClockStore())
+        app.clock = clock
+        app.examRepository = ExamRepository(fake, db, clock)
+        fake.startAt = fake.currentTimeMs + 3_000L
+        fake.endAt = fake.currentTimeMs + 3_600_000L
+        launch()
+        login()
+        openExam()
+        waitText("Ujian belum dimulai")
+        rule.onNodeWithTag("tokenSubmit").assertIsNotEnabled()
+        elapsed += 10_000L
+        waitFor {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+            (vm.uiState.value as UiState.TokenEntry).window == id.sch.man3merangin.ujian.time.WindowState.OPEN
+        }
+        rule.onNodeWithTag("token").performTextInput(fake.token)
+        rule.onNodeWithTag("tokenSubmit").assertIsEnabled()
+    }
+
+    @Test fun loginWithUnexpectedFailureShowsGenericError() {
+        app.api = object : id.sch.man3merangin.ujian.data.net.ExamApi by fake {
+            override suspend fun login(nisn: String, password: String): id.sch.man3merangin.ujian.data.net.LoginResult =
+                throw kotlinx.serialization.SerializationException("malformed")
+        }
+        launch()
+        login()
+        waitText("Gagal masuk. Coba lagi.")
+        rule.onNodeWithTag("nisn").assertExists()
     }
 }

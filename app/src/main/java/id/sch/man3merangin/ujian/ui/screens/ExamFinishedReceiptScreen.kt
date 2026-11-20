@@ -47,11 +47,11 @@ import id.sch.man3merangin.ujian.ui.theme.TapTarget
 fun ExamFinishedReceiptScreen(
     studentName: String,
     nisn: String,
-    examTitle: String = "Biologi & Fikih Lingkungan",
-    answeredCount: Int = 40,
-    receiptCode: String = "TRX-MN3-2024-8849201",
-    timestampWib: String = "16 Nov 2026, 09:15:22 WIB",
-    checksumSha256: String = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    examTitle: String,
+    answeredCount: Int,
+    receiptCode: String,
+    timestampWib: String,
+    checksumSha256: String,
     onExitSession: () -> Unit
 ) {
     val context = LocalContext.current

@@ -1,5 +1,8 @@
 package id.sch.man3merangin.ujian.ui
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -71,6 +74,14 @@ fun ExamApp(viewModel: ExamViewModel) {
                     violationCount = current.violationCount,
                     maxViolations = current.maxViolations,
                     onDismiss = viewModel::dismissViolation
+                )
+            }
+
+            current.message?.let { message ->
+                AlertDialog(
+                    onDismissRequest = viewModel::dismissMessage,
+                    confirmButton = { TextButton(onClick = viewModel::dismissMessage) { Text("Tutup") } },
+                    text = { Text(message) }
                 )
             }
 
