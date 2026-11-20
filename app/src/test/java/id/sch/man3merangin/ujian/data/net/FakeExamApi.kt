@@ -17,6 +17,7 @@ class FakeExamApi : ExamApi {
     var startAt: Long = System.currentTimeMillis() - 3600_000L
     var endAt: Long = System.currentTimeMillis() + 7200_000L
     var listed = true
+    var shuffleQuestions = false
 
     val sampleContent = ExamContent(
         questions = listOf(
@@ -63,7 +64,7 @@ class FakeExamApi : ExamApi {
     )
 
     private fun sampleEnvelope(): Envelope = PackageCrypto.seal(
-        content = sampleContent,
+        content = sampleContent.copy(shuffleQuestions = shuffleQuestions),
         examId = "exam-bio-fikih-01",
         title = "Biologi & Fikih Lingkungan",
         startAt = startAt,

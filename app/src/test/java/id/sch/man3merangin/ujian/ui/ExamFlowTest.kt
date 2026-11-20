@@ -19,6 +19,8 @@ import id.sch.man3merangin.ujian.data.ExamRepository
 import id.sch.man3merangin.ujian.data.ViolationRepository
 import id.sch.man3merangin.ujian.data.db.AppDatabase
 import id.sch.man3merangin.ujian.data.net.FakeExamApi
+import id.sch.man3merangin.ujian.exam.ExamOrder
+import id.sch.man3merangin.ujian.violation.ViolationCategory
 import id.sch.man3merangin.ujian.time.MemoryClockStore
 import id.sch.man3merangin.ujian.time.TrustedClock
 import id.sch.man3merangin.ujian.ui.theme.UjianAppTheme
@@ -315,5 +317,21 @@ class ExamFlowTest {
         login()
         waitText("Gagal masuk. Coba lagi.")
         rule.onNodeWithTag("nisn").assertExists()
+    }
+
+    @Test fun violationRecordsOriginalNoUnderShuffle() {
+        fake.shuffleQuestions = true
+        val first = ExamOrder.arrange(fake.sampleContent.copy(shuffleQuestions = true), "exam-bio-fikih-01", "212210045").questions.first()
+        assertTrue("pick a nisn whose first shuffled question is not no=1", first.no != 1)
+        launch()
+        login()
+        openExam()
+        enterToken(fake.token)
+        waitText("Mulai ujian")
+        rule.onNodeWithText("Mulai ujian").performClick()
+        waitText("Soal 1 dari 3", substring = true)
+        rule.runOnUiThread { vm.triggerImmediateViolation(ViolationCategory.APP_EXIT) }
+        waitFor { runBlocking { db.violationDao().forUser("exam-bio-fikih-01", "212210045") }.isNotEmpty() }
+        assertEquals(first.no, runBlocking { db.violationDao().forUser("exam-bio-fikih-01", "212210045") }.single().questionNo)
     }
 }
