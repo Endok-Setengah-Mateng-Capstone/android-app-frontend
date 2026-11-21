@@ -1,18 +1,22 @@
 package id.sch.man3merangin.ujian.data
 
-import id.sch.man3merangin.ujian.data.crypto.Envelope
+import androidx.room.withTransaction
 import id.sch.man3merangin.ujian.data.db.AnswerEntity
 import id.sch.man3merangin.ujian.data.db.AppDatabase
 import id.sch.man3merangin.ujian.data.db.ExamPackageEntity
+import id.sch.man3merangin.ujian.data.db.ExamSessionEntity
+import id.sch.man3merangin.ujian.data.net.DeviceMismatchException
 import id.sch.man3merangin.ujian.data.net.ExamApi
+import id.sch.man3merangin.ujian.data.net.ExamSummary
 import id.sch.man3merangin.ujian.time.TrustedClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.UUID
 
 sealed interface DownloadResult {
-    data class Success(val examId: String) : DownloadResult
+    data class Success(val downloaded: Int) : DownloadResult
     data class Error(val message: String) : DownloadResult
 }
 
@@ -23,7 +27,16 @@ class ExamRepository(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
+    // last successful GET /exams, to tell listed-but-not-downloaded exams from ready ones
+    @Volatile private var listing: List<ExamSummary> = emptyList()
+
     fun packages(): Flow<List<ExamPackageEntity>> = db.examPackageDao().getAllFlow()
+
+    /** Exams the server lists that have no local package yet ("Belum diunduh"). */
+    suspend fun missing(): List<ExamSummary> {
+        val have = db.examPackageDao().getAll().map { it.examId }.toSet()
+        return listing.filter { it.examId !in have }
+    }
 
     /** [downloaded] new packages; [failures] = listing or per-exam download errors (worker retries when > 0). */
     data class RefreshResult(val downloaded: Int, val failures: Int)
@@ -33,7 +46,10 @@ class ExamRepository(
         var failures = 0
         val remoteExams = try {
             clock.sync(api.serverTime())
-            api.listExams().also { db.examPackageDao().setPublished(it.map { e -> e.examId }) }
+            api.listExams().also {
+                listing = it
+                db.examPackageDao().setPublished(it.map { e -> e.examId })
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -58,7 +74,9 @@ class ExamRepository(
                         api.ready(exam.examId, exam.version)
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {}
+                    } catch (_: Exception) {
+                        // ponytail: the package is kept; the server learns readiness from the next heartbeat, retry ready() if that proves too late
+                    }
                     count++
                 }
             } catch (e: CancellationException) {
@@ -70,47 +88,40 @@ class ExamRepository(
         return RefreshResult(count, failures)
     }
 
-    suspend fun downloadNow(examId: String, version: Int): DownloadResult {
-        return try {
-            val env = api.downloadPackage(examId)
-            val entity = ExamPackageEntity(
-                examId = examId,
-                title = env.title,
-                startAt = env.startAt,
-                endAt = env.endAt,
-                envelopeJson = json.encodeToString(env),
-                version = version
-            )
-            db.examPackageDao().insert(entity)
-            try {
-                api.ready(examId, version)
-            } catch (_: Exception) {}
-            DownloadResult.Success(examId)
-        } catch (e: Exception) {
-            DownloadResult.Error(e.message ?: "Gagal mengunduh paket ujian")
-        }
+    /** Button "Unduh sekarang": the same download as the periodic worker, run directly (not through WorkManager). */
+    suspend fun downloadNow(): DownloadResult {
+        val r = refresh()
+        return if (r.failures > 0) DownloadResult.Error("Gagal mengunduh paket ujian") else DownloadResult.Success(r.downloaded)
     }
 
+    /**
+     * Merges the server copy into Room: newer answeredAt wins, no outbox rows (the server already has these).
+     * Does nothing once the exam is submitted locally. A remote submit marks the exam submitted here.
+     * Network errors are ignored (offline start); [DeviceMismatchException] propagates.
+     */
     suspend fun restoreAnswers(examId: String, nisn: String) {
-        try {
-            val remote = api.myAnswers(examId)
-            val localAnswers = db.answerDao().forUser(examId, nisn).associateBy { it.questionId }
-
-            for (rem in remote.answers) {
-                val loc = localAnswers[rem.questionId]
-                if (loc == null || rem.answeredAt > loc.answeredAt) {
-                    val joined = rem.selected.sorted().joinToString(",")
-                    db.answerDao().upsert(
-                        AnswerEntity(
-                            examId = examId,
-                            nisn = nisn,
-                            questionId = rem.questionId,
-                            selected = joined,
-                            answeredAt = rem.answeredAt
-                        )
-                    )
+        val remote = try {
+            api.myAnswers(examId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: DeviceMismatchException) {
+            throw e
+        } catch (_: Exception) {
+            return
+        }
+        db.withTransaction {
+            val sessions = db.examSessionDao()
+            if (sessions.get(examId, nisn)?.submitId != null) return@withTransaction
+            val local = db.answerDao().forUser(examId, nisn).associateBy { it.questionId }
+            for (r in remote.answers) {
+                if (r.answeredAt > (local[r.questionId]?.answeredAt ?: Long.MIN_VALUE)) {
+                    db.answerDao().upsert(AnswerEntity(examId, nisn, r.questionId, r.selected.sorted().joinToString(","), r.answeredAt))
                 }
             }
-        } catch (_: Exception) {}
+            remote.submittedAt?.let {
+                sessions.insertIfAbsent(ExamSessionEntity(examId, nisn, 0L, 0L, "", false))
+                sessions.markSubmitted(examId, nisn, UUID.randomUUID().toString(), it, answersChecksum(db.answerDao().forUser(examId, nisn)))
+            }
+        }
     }
 }

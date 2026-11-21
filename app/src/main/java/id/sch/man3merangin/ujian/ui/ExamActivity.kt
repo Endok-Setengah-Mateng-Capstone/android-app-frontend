@@ -146,6 +146,16 @@ class ExamActivity : ComponentActivity() {
         } catch (_: Exception) {}
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.onScreenResume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        viewModel.onScreenPause()
+    }
+
     override fun onStart() {
         super.onStart()
         viewModel.onSignal(Signal.Started)

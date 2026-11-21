@@ -1,0 +1,70 @@
+package id.sch.man3merangin.ujian.data
+
+import id.sch.man3merangin.ujian.data.db.AppDatabase
+import id.sch.man3merangin.ujian.data.net.ExamApi
+import id.sch.man3merangin.ujian.data.net.FakeExamApi
+import id.sch.man3merangin.ujian.time.MemoryClockStore
+import id.sch.man3merangin.ujian.time.TrustedClock
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.IOException
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ExamRepositoryReadyTest {
+    private lateinit var db: AppDatabase
+    private val fake = FakeExamApi()
+    private lateinit var repo: ExamRepository
+    private fun clock() = TrustedClock(elapsed = { 1_000L }, store = MemoryClockStore())
+
+    @Before fun setUp() {
+        db = AppDatabase.inMemory(RuntimeEnvironment.getApplication())
+        repo = ExamRepository(fake, db, clock())
+    }
+
+    @After fun tearDown() { db.close() }
+
+    @Test fun readyCalledAfterDownload() = runBlocking {
+        repo.refresh()
+        assertEquals(1, fake.readyCount)
+        repo.refresh() // nothing new to download
+        assertEquals(1, fake.readyCount)
+    }
+
+    @Test fun readyFailureDoesNotDeletePackage() = runBlocking {
+        fake.failReady = true
+        assertEquals(1, repo.refresh().downloaded)
+        assertEquals(1, db.examPackageDao().getAll().size)
+    }
+
+    @Test fun downloadNowBypassesWorkManager() = runBlocking {
+        // no WorkManager is initialised in this test: a direct coroutine must still download
+        assertEquals(DownloadResult.Success(1), repo.downloadNow())
+        assertEquals(1, db.examPackageDao().getAll().size)
+        assertEquals(1, fake.readyCount)
+    }
+
+    @Test fun downloadNowReportsListFailure() = runBlocking {
+        val failing = ExamRepository(object : ExamApi by fake {
+            override suspend fun serverTime(): Long = throw IOException("down")
+        }, db, clock())
+        assertTrue(failing.downloadNow() is DownloadResult.Error)
+    }
+
+    @Test fun listingTracksMissingPackages() = runBlocking {
+        fake.failDownload = true
+        repo.refresh()
+        assertEquals(listOf("exam-bio-fikih-01"), repo.missing().map { it.examId })
+        fake.failDownload = false
+        repo.refresh()
+        assertTrue(repo.missing().isEmpty())
+    }
+}

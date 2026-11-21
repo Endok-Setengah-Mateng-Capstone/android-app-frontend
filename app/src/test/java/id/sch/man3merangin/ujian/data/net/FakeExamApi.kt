@@ -13,6 +13,12 @@ class FakeExamApi : ExamApi {
     var shouldThrow409: Boolean = false
     val receivedSyncItems = mutableListOf<SyncItem>()
     var readyCount = 0
+    var failReady = false
+    var failDownload = false
+    var failHeartbeat = false
+    var heartbeatCount = 0
+    var mismatch = false // exam-scoped routes answer 409 DEVICE_MISMATCH
+    var remote = RemoteAnswers(emptyList(), null)
     var token = "MN3-9X4"
     var startAt: Long = System.currentTimeMillis() - 3600_000L
     var endAt: Long = System.currentTimeMillis() + 7200_000L
@@ -87,7 +93,10 @@ class FakeExamApi : ExamApi {
         if (!listed) emptyList()
         else listOf(ExamSummary("exam-bio-fikih-01", "Biologi & Fikih Lingkungan", 1, startAt, endAt))
 
-    override suspend fun downloadPackage(examId: String): Envelope = sampleEnvelope()
+    override suspend fun downloadPackage(examId: String): Envelope {
+        if (failDownload) throw ApiException(500)
+        return sampleEnvelope()
+    }
 
     override suspend fun sync(batch: List<SyncItem>, sessionToken: String): SyncResult {
         if (shouldThrow409) throw DeviceMismatchException()
@@ -99,12 +108,20 @@ class FakeExamApi : ExamApi {
     override suspend fun serverTime(): Long = currentTimeMs
 
     override suspend fun ready(examId: String, version: Int) {
+        if (mismatch) throw DeviceMismatchException()
+        if (failReady) throw ApiException(500)
         readyCount++
     }
 
-    override suspend fun heartbeat(examId: String, answeredCount: Int): Long = currentTimeMs
+    override suspend fun heartbeat(examId: String, answeredCount: Int): Long {
+        heartbeatCount++
+        if (mismatch) throw DeviceMismatchException()
+        if (failHeartbeat) throw ApiException(500)
+        return currentTimeMs
+    }
 
     override suspend fun myAnswers(examId: String): RemoteAnswers {
-        return RemoteAnswers(answers = emptyList(), submittedAt = null)
+        if (mismatch) throw DeviceMismatchException()
+        return remote
     }
 }

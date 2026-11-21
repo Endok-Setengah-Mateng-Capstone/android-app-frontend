@@ -107,7 +107,7 @@ class AnswerRepository(
             val dao = db.examSessionDao()
             if (dao.get(examId, nisn)?.submitId != null) return@withTransaction false
             dao.insertIfAbsent(ExamSessionEntity(examId, nisn, 0L, 0L, "", false))
-            dao.markSubmitted(examId, nisn, id, now, checksum(db.answerDao().forUser(examId, nisn)))
+            dao.markSubmitted(examId, nisn, id, now, answersChecksum(db.answerDao().forUser(examId, nisn)))
             db.outboxDao().insert(outboxEntity)
             true
         }
@@ -119,10 +119,10 @@ class AnswerRepository(
         val id = s.submitId ?: return@withContext null
         SubmitReceipt(id.take(8).uppercase().chunked(4).joinToString("-"), s.submittedAt ?: return@withContext null, s.answersChecksum ?: return@withContext null)
     }
+}
 
-    /** SHA-256 hex of the sorted `questionId:selected` lines. */
-    private fun checksum(answers: List<AnswerEntity>): String {
-        val lines = answers.sortedBy { it.questionId }.joinToString("\n") { "${it.questionId}:${it.selected}" }
-        return MessageDigest.getInstance("SHA-256").digest(lines.toByteArray()).joinToString("") { "%02x".format(it) }
-    }
+/** SHA-256 hex of the sorted `questionId:selected` lines. */
+internal fun answersChecksum(answers: List<AnswerEntity>): String {
+    val lines = answers.sortedBy { it.questionId }.joinToString("\n") { "${it.questionId}:${it.selected}" }
+    return MessageDigest.getInstance("SHA-256").digest(lines.toByteArray()).joinToString("") { "%02x".format(it) }
 }

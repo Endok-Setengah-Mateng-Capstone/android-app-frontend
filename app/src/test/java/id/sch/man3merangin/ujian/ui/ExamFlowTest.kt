@@ -19,6 +19,8 @@ import id.sch.man3merangin.ujian.data.ExamRepository
 import id.sch.man3merangin.ujian.data.ViolationRepository
 import id.sch.man3merangin.ujian.data.db.AppDatabase
 import id.sch.man3merangin.ujian.data.net.FakeExamApi
+import id.sch.man3merangin.ujian.data.net.RemoteAnswer
+import id.sch.man3merangin.ujian.data.net.RemoteAnswers
 import id.sch.man3merangin.ujian.exam.ExamOrder
 import id.sch.man3merangin.ujian.time.MemoryClockStore
 import id.sch.man3merangin.ujian.time.TrustedClock
@@ -240,6 +242,58 @@ class ExamFlowTest {
         waitFor { vm.uiState.value is UiState.Submitted }
         assertEquals(first, vm.uiState.value)
         assertEquals(1, runBlocking { db.outboxDao().pending("212210045", 50) }.count { it.kind == "SUBMIT" })
+    }
+
+    private fun clickStart() {
+        openExam()
+        enterToken(fake.token)
+        waitText("Mulai ujian")
+        rule.onNodeWithText("Mulai ujian").performClick()
+    }
+
+    @Test fun restoreAfterRemoteSubmitShowsReceipt() {
+        fake.remote = RemoteAnswers(listOf(RemoteAnswer("q1", listOf("a"), 1000L)), submittedAt = 2000L)
+        launch()
+        login()
+        clickStart()
+        waitFor { vm.uiState.value is UiState.Submitted }
+        val s = vm.uiState.value as UiState.Submitted
+        assertEquals(formatWib(2000L), s.timestampWib)
+        assertEquals(1, s.answeredCount)
+        assertEquals(0, runBlocking { db.outboxDao().count() })
+    }
+
+    @Test fun restoredAnswersAreShownAndNotQueued() {
+        fake.remote = RemoteAnswers(listOf(RemoteAnswer("q1", listOf("b"), 1000L)), submittedAt = null)
+        launch()
+        login()
+        clickStart()
+        waitText(q1a)
+        assertEquals("b", storedAnswer("212210045", "q1"))
+        assertEquals(setOf("b"), (vm.uiState.value as UiState.InExam).selectedAnswers["q1"])
+        assertEquals(0, runBlocking { db.outboxDao().count() })
+    }
+
+    @Test fun deviceMismatchShowsMessageAndKeepsLocalRows() {
+        fake.mismatch = true
+        launch()
+        login()
+        clickStart()
+        waitText("Perangkat ini belum diizinkan. Hubungi pengawas.")
+        rule.runOnUiThread { vm.selectOption("q1", "a", false) }
+        waitFor { storedAnswer("212210045", "q1") == "a" }
+        assertEquals(1, runBlocking { db.outboxDao().pending("212210045", 50) }.size) // kept for later
+    }
+
+    @Test fun listShowsNotDownloadedThenDownloadNow() {
+        fake.failDownload = true
+        launch()
+        login()
+        waitText("Belum diunduh")
+        fake.failDownload = false
+        rule.onNodeWithText("Unduh sekarang").performClick()
+        waitText("Siap v1")
+        waitGone("Belum diunduh")
     }
 
     @Test fun wibFormatShiftsUtcPlusSeven() {

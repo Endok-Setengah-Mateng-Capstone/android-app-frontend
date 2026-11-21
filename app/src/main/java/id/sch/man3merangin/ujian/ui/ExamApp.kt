@@ -30,9 +30,12 @@ fun ExamApp(viewModel: ExamViewModel) {
         is UiState.ExamList -> ExamListScreen(
             studentName = current.studentName,
             exams = current.exams,
+            missing = current.missing,
+            downloading = current.downloading,
             refreshing = current.refreshing,
             onOpen = viewModel::openToken,
             onRefresh = viewModel::showList,
+            onDownloadNow = viewModel::downloadNow,
             onLogout = viewModel::logout
         )
 

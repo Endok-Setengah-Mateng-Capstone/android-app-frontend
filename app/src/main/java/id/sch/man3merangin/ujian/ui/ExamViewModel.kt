@@ -13,6 +13,7 @@ import id.sch.man3merangin.ujian.data.crypto.WrongTokenException
 import id.sch.man3merangin.ujian.data.db.ExamPackageEntity
 import id.sch.man3merangin.ujian.data.net.ApiException
 import id.sch.man3merangin.ujian.data.net.DeviceMismatchException
+import id.sch.man3merangin.ujian.data.net.ExamSummary
 import id.sch.man3merangin.ujian.exam.AutoSubmit
 import id.sch.man3merangin.ujian.exam.ExamOrder
 import id.sch.man3merangin.ujian.exam.ExamTimer
@@ -45,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
 sealed interface UiState {
@@ -52,7 +54,9 @@ sealed interface UiState {
     data class ExamList(
         val studentName: String,
         val exams: List<ExamPackageEntity>,
-        val refreshing: Boolean = false
+        val refreshing: Boolean = false,
+        val missing: List<ExamSummary> = emptyList(), // listed by the server, package not downloaded
+        val downloading: Boolean = false
     ) : UiState
     data class TokenEntry(
         val examId: String,
@@ -107,7 +111,7 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
     private val alarm = app.alarmPlayer
 
     private var violationTracker = ViolationTracker()
-    private val heartbeat = Heartbeat(app.api, answerRepo, clock, viewModelScope)
+    private val heartbeat = Heartbeat(app.api, answerRepo, clock, viewModelScope, onMismatch = ::showDeviceMismatch)
 
     private val _uiState = MutableStateFlow<UiState>(UiState.LoggedOut())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
@@ -167,11 +171,44 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
             val name = session.studentName.orEmpty()
             _uiState.value = UiState.ExamList(name, db.examPackageDao().getAllFlow().first(), refreshing = true)
             examRepo.refresh()
-            val fresh = db.examPackageDao().getAllFlow().first()
-            // the student may have opened an exam while refreshing: do not yank them back to the list
-            if (_uiState.value is UiState.ExamList) _uiState.value = UiState.ExamList(name, fresh)
+            publishList(name)
         }
     }
+
+    /** Button "Unduh sekarang": downloads missing packages right away, bypassing WorkManager. */
+    fun downloadNow() {
+        val s = _uiState.value as? UiState.ExamList ?: return
+        if (s.downloading) return
+        _uiState.value = s.copy(downloading = true)
+        viewModelScope.launch {
+            examRepo.downloadNow()
+            publishList(s.studentName)
+        }
+    }
+
+    private suspend fun publishList(name: String) {
+        val fresh = db.examPackageDao().getAllFlow().first()
+        val missing = examRepo.missing()
+        // the student may have opened an exam while refreshing: do not yank them back to the list
+        if (_uiState.value is UiState.ExamList) _uiState.value = UiState.ExamList(name, fresh, missing = missing)
+    }
+
+    private fun showDeviceMismatch() {
+        deviceBlocked = true
+        val s = _uiState.value as? UiState.InExam ?: return
+        _uiState.value = s.copy(message = DeviceMismatchException().message)
+    }
+
+    /** ExamActivity foreground: the heartbeat runs only while the exam screen is visible. */
+    fun onScreenResume() {
+        val s = _uiState.value as? UiState.InExam ?: return
+        if (!deviceBlocked) heartbeat.start(s.examId, nisn)
+    }
+
+    fun onScreenPause() = heartbeat.stop()
+
+    // set when the server refused this device for the running exam; nothing is pinged, local rows stay
+    private var deviceBlocked = false
 
     fun openToken(pkg: ExamPackageEntity) {
         _uiState.value = UiState.TokenEntry(
@@ -230,6 +267,15 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
     fun startExam() {
         val s = _uiState.value as? UiState.Instruction ?: return
         viewModelScope.launch {
+            // online only: pull what the server already has (new phone, reinstall) before the first question shows
+            deviceBlocked = false
+            try {
+                withTimeoutOrNull(5_000L) { examRepo.restoreAnswers(s.examId, nisn) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: DeviceMismatchException) {
+                deviceBlocked = true
+            }
             val arranged = ExamOrder.arrange(s.content, s.examId, nisn)
             val loadedAnswers = answerRepo.load(s.examId, nisn)
             examEndAtMs = s.endAt
@@ -239,14 +285,17 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
                 examTitle = s.title,
                 questions = arranged.questions,
                 selectedAnswers = loadedAnswers,
-                remainingMs = remaining
+                remainingMs = remaining,
+                message = if (deviceBlocked) DeviceMismatchException().message else null
             )
             // spans left open by a dead process become violation rows now (also done at app start and before each sync)
             viewModelScope.launch(writer) { app.recoverAndAutoSubmit() }
             // time is up or already submitted earlier: show the receipt at once, no exam screen
             if ((remaining <= 0 || answerRepo.receipt(s.examId, nisn) != null) && autoSubmitAndFinish()) return@launch
-            heartbeat.start(s.examId, nisn)
-            Scheduler.kickSyncNow(app)
+            if (!deviceBlocked) {
+                heartbeat.start(s.examId, nisn)
+                Scheduler.kickSyncNow(app)
+            }
             startTimerCountdown(s.examId, nisn)
         }
     }

@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import id.sch.man3merangin.ujian.data.db.ExamPackageEntity
+import id.sch.man3merangin.ujian.data.net.ExamSummary
 import id.sch.man3merangin.ujian.ui.theme.Space
 import id.sch.man3merangin.ujian.ui.theme.TapTarget
 
@@ -29,9 +30,12 @@ import id.sch.man3merangin.ujian.ui.theme.TapTarget
 fun ExamListScreen(
     studentName: String,
     exams: List<ExamPackageEntity>,
+    missing: List<ExamSummary>,
+    downloading: Boolean,
     refreshing: Boolean,
     onOpen: (ExamPackageEntity) -> Unit,
     onRefresh: () -> Unit,
+    onDownloadNow: () -> Unit,
     onLogout: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -77,7 +81,30 @@ fun ExamListScreen(
             )
         }
 
+        if (missing.isNotEmpty()) {
+            TextButton(onClick = onDownloadNow, enabled = !downloading, modifier = Modifier.heightIn(min = TapTarget)) {
+                Text("Unduh sekarang")
+            }
+        }
+
         LazyColumn(verticalArrangement = Arrangement.spacedBy(Space.m)) {
+            items(missing, key = { "missing-${it.examId}" }) { exam ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = TapTarget),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLowest),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        Text(exam.title, style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
+                        Text(
+                            if (downloading) "Mengunduh" else "Belum diunduh",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+            }
             items(exams, key = { it.examId }) { exam ->
                 Card(
                     onClick = { onOpen(exam) },

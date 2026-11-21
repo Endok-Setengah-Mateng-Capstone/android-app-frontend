@@ -43,7 +43,7 @@ class SyncWorker(
             } catch (_: IOException) {
                 result = Result.retry()
             } catch (_: DeviceMismatchException) {
-                // TODO(Task 10c): surface "perangkat belum diizinkan" in UI; rows are kept for later
+                // this device is not allowed for the exam: rows stay queued untouched; the exam screen shows the message
             } catch (e: ApiException) {
                 if (e.code == 401) session.forgetToken(owner) // rows kept; owner waits for a new login
                 if (e.code == 401 || e.code == 403 || e.code in 500..599) result = Result.retry()
