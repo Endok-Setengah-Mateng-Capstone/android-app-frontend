@@ -16,7 +16,7 @@ data class LoginResult(
 @Serializable
 data class ExamSummary(
     val examId: String,
-    val title: String = "Ujian Madrasah",
+    val title: String = "",
     val version: Int,
     val startAt: Long,
     val endAt: Long

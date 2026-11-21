@@ -85,4 +85,46 @@ class ExamTimerTest {
         val remAfterReboot = timer2.remainingMs("exam-1", "nisn-1", endAt)
         assertEquals(58_000L, remAfterReboot) // capped by wallClock (endAt - fakeWall = 1_060_000 - 1_002_000 = 58_000L)
     }
+
+    private fun unsyncedTimer(store: SessionStore, elapsed: () -> Long, wall: () -> Long) =
+        ExamTimer(TrustedClock(elapsed = elapsed, store = MemoryClockStore()), elapsed, wall, store)
+
+    @Test
+    fun wallClockPastEndEndsEvenIfStoredPositive() {
+        var fakeElapsed = 10_000L
+        var fakeWall = 1_000_000L
+        val timer = unsyncedTimer(FakeSessionStore(), { fakeElapsed }, { fakeWall })
+        val endAt = 1_060_000L
+        assertEquals(60_000L, timer.remainingMs("e", "n", endAt))
+
+        fakeElapsed += 1_000L // only 1s of monotonic time passed, stored remaining is still 59s
+        fakeWall = endAt + 5_000L // but the wall clock is past the end
+        assertEquals(0L, timer.remainingMs("e", "n", endAt))
+    }
+
+    @Test
+    fun wallClockBackwardDoesNotExtendBeyondStored() {
+        var fakeElapsed = 10_000L
+        var fakeWall = 1_000_000L
+        val timer = unsyncedTimer(FakeSessionStore(), { fakeElapsed }, { fakeWall })
+        val endAt = 1_060_000L
+        timer.remainingMs("e", "n", endAt)
+
+        fakeElapsed += 20_000L
+        fakeWall -= 3_600_000L // student sets the phone clock back one hour
+        assertEquals(40_000L, timer.remainingMs("e", "n", endAt))
+    }
+
+    @Test
+    fun rebootThenCountsDownFromResumedValue() {
+        var fakeElapsed = 50_000L
+        val store = FakeSessionStore()
+        val endAt = 1_060_000L
+        unsyncedTimer(store, { fakeElapsed }, { 1_000_000L }).remainingMs("e", "n", endAt)
+        fakeElapsed = 5_000L // reboot
+        val timer = unsyncedTimer(store, { fakeElapsed }, { 1_000_000L })
+        assertEquals(60_000L, timer.remainingMs("e", "n", endAt))
+        fakeElapsed += 10_000L // keeps counting down after the reboot rebase
+        assertEquals(50_000L, timer.remainingMs("e", "n", endAt))
+    }
 }

@@ -20,9 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -146,9 +144,9 @@ fun ExamFinishedReceiptScreen(
                         .background(colors.surfaceContainerHigh, MaterialTheme.shapes.small)
                         .padding(Space.s)
                 ) {
-                    Text("Checksum SHA-256", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    Text("Checksum SHA-256 (16 karakter pertama)", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     Text(
-                        checksumSha256,
+                        checksumSha256.take(16),
                         style = MonoStyle.merge(MaterialTheme.typography.bodySmall),
                         color = colors.onSurfaceVariant
                     )
@@ -175,19 +173,6 @@ fun ExamFinishedReceiptScreen(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-            Button(
-                onClick = {
-                    Toast.makeText(context, "Tanda terima disimpan ke perangkat", Toast.LENGTH_SHORT).show()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = TapTarget),
-                shape = MaterialTheme.shapes.small
-            ) {
-                Icon(Icons.Default.DownloadForOffline, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(Space.s))
-                Text("Simpan tanda terima")
-            }
             OutlinedButton(
                 onClick = onExitSession,
                 modifier = Modifier

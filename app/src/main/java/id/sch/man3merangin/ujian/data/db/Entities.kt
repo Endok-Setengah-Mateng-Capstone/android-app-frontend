@@ -1,5 +1,6 @@
 package id.sch.man3merangin.ujian.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -56,7 +57,10 @@ data class ExamSessionEntity(
     val nisn: String,
     val remainingMs: Long,
     val snapshotElapsed: Long,
-    val clockUnverified: Boolean
+    val clockUnverified: Boolean,
+    /** Id of the SUBMIT outbox row once submitted (the receipt code derives from it); null while the exam is open. */
+    val submitId: String? = null,
+    @ColumnInfo(defaultValue = "0") val submittedAt: Long = 0L
 )
 
 /** An away span that has started but is not yet recorded as a violation; survives process death. */

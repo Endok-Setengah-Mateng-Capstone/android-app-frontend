@@ -24,6 +24,11 @@ import id.sch.man3merangin.ujian.time.MemoryClockStore
 import id.sch.man3merangin.ujian.time.TrustedClock
 import id.sch.man3merangin.ujian.ui.theme.UjianAppTheme
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import java.security.MessageDigest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -193,6 +198,30 @@ class ExamFlowTest {
         val kinds = runBlocking { db.outboxDao().pending("212210045", 50).map { it.kind } }
         assertTrue("SUBMIT" in kinds)
         assertTrue("ANSWER" in kinds)
+    }
+
+    @Test fun receiptShowsRealSubmitData() {
+        launch()
+        login()
+        startExam()
+        rule.runOnUiThread {
+            vm.selectOption("q2", "b", true)
+            vm.selectOption("q1", "a", false)
+        }
+        waitFor { storedAnswer("212210045", "q1") == "a" && storedAnswer("212210045", "q2") == "b" }
+        rule.runOnUiThread { vm.confirmSubmit() }
+        waitFor { vm.uiState.value is UiState.Submitted }
+        val s = vm.uiState.value as UiState.Submitted
+        val submit = runBlocking { db.outboxDao().pending("212210045", 50) }.single { it.kind == "SUBMIT" }
+        assertEquals(submit.id.take(8).uppercase().chunked(4).joinToString("-"), s.receiptCode)
+        val at = Json.parseToJsonElement(submit.payloadJson).jsonObject["submittedAt"]!!.jsonPrimitive.long
+        assertEquals(formatWib(at), s.timestampWib)
+        val sha = MessageDigest.getInstance("SHA-256").digest("q1:a\nq2:b".toByteArray()).joinToString("") { "%02x".format(it) }
+        assertEquals(sha, s.checksumSha256)
+    }
+
+    @Test fun wibFormatShiftsUtcPlusSeven() {
+        assertEquals("1 Jan 1970, 07:00:00 WIB", formatWib(0L))
     }
 
     @Test fun customLongTokenWorks() {

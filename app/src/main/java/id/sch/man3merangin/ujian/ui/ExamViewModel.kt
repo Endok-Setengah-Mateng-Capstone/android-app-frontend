@@ -3,19 +3,19 @@ package id.sch.man3merangin.ujian.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import id.sch.man3merangin.ujian.UjianApplication
+import id.sch.man3merangin.ujian.data.ExamEndedException
 import id.sch.man3merangin.ujian.data.crypto.Envelope
 import id.sch.man3merangin.ujian.data.crypto.ExamContent
 import id.sch.man3merangin.ujian.data.crypto.PackageCrypto
 import id.sch.man3merangin.ujian.data.crypto.Question
 import id.sch.man3merangin.ujian.data.crypto.WrongTokenException
 import id.sch.man3merangin.ujian.data.db.ExamPackageEntity
-import id.sch.man3merangin.ujian.data.db.ExamSessionEntity
 import id.sch.man3merangin.ujian.data.net.ApiException
 import id.sch.man3merangin.ujian.data.net.DeviceMismatchException
 import id.sch.man3merangin.ujian.exam.AutoSubmit
 import id.sch.man3merangin.ujian.exam.ExamOrder
 import id.sch.man3merangin.ujian.exam.ExamTimer
-import id.sch.man3merangin.ujian.exam.SessionStore
+import id.sch.man3merangin.ujian.exam.DbSessionStore
 import id.sch.man3merangin.ujian.time.WindowState
 import id.sch.man3merangin.ujian.violation.Detected
 import id.sch.man3merangin.ujian.violation.Signal
@@ -26,6 +26,10 @@ import id.sch.man3merangin.ujian.work.Scheduler
 import android.os.SystemClock
 import android.provider.Settings
 import java.io.IOException
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -114,16 +118,8 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
     // Every answer save and the submit go through this lock in call order, so a stale write never lands last.
     private val writes = Mutex()
 
-    // ExamTimer wants a blocking store; serve reads from memory and write through on IO.
-    private val timerSessions = HashMap<String, ExamSessionEntity>()
-    private val sessionStore = object : SessionStore {
-        override fun get(examId: String, nisn: String) = timerSessions["$examId:$nisn"]
-        override fun put(session: ExamSessionEntity) {
-            timerSessions["${session.examId}:${session.nisn}"] = session
-            viewModelScope.launch(Dispatchers.IO) { db.examSessionDao().upsert(session) }
-        }
-    }
-    private val examTimer = ExamTimer(clock = clock, store = sessionStore)
+    // the timer store is blocking: every timer call below runs on IO
+    private val examTimer = ExamTimer(clock = clock, store = DbSessionStore(db))
 
     init {
         if (session.isLoggedIn()) showList()
@@ -235,15 +231,14 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
         viewModelScope.launch {
             val arranged = ExamOrder.arrange(s.content, s.examId, nisn)
             val loadedAnswers = answerRepo.load(s.examId, nisn)
-            withContext(Dispatchers.IO) { db.examSessionDao().get(s.examId, nisn) }
-                ?.let { timerSessions["${s.examId}:$nisn"] = it }
             examEndAtMs = s.endAt
+            val remaining = examTimer.resume(s.examId, nisn, examEndAtMs, violationRepo, 1)
             _uiState.value = UiState.InExam(
                 examId = s.examId,
                 examTitle = s.title,
                 questions = arranged.questions,
                 selectedAnswers = loadedAnswers,
-                remainingMs = examTimer.remainingMs(s.examId, nisn, examEndAtMs)
+                remainingMs = remaining
             )
             // a span left open by a dead process becomes one violation row now
             val owner = nisn
@@ -254,6 +249,8 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
                     )
                 }.onFailure { android.util.Log.e("ExamViewModel", "Failed to recover open span", it) }
             }
+            // opened after the window closed: submit what is stored at once, no exam screen
+            if (remaining <= 0 && autoSubmitAndFinish()) return@launch
             heartbeat.start(s.examId, nisn)
             Scheduler.kickSyncNow(app)
             startTimerCountdown(s.examId, nisn)
@@ -266,29 +263,43 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
         tokenTicker?.cancel()
         heartbeat.stop()
         violationTracker = ViolationTracker()
-        timerSessions.clear()
         session.clear()
         _uiState.value = UiState.LoggedOut()
     }
 
+    /** Ticks every second; persists the remaining time every 10 s; submits once when it reaches zero. */
     private fun startTimerCountdown(examId: String, nisn: String) {
         timerJob?.cancel()
         timerJob = viewModelScope.launch {
+            var ticks = 0
             while (isActive) {
                 delay(1000L)
-                val remaining = examTimer.remainingMs(examId, nisn, examEndAtMs)
-                val state = _uiState.value
-                if (state is UiState.InExam) {
-                    if (remaining <= 0) {
-                        AutoSubmit.runIfDue(examId, nisn, examTimer, examEndAtMs, answerRepo)
-                        finishExam()
-                        break
-                    } else {
-                        _uiState.value = state.copy(remainingMs = remaining)
-                    }
+                val remaining = withContext(Dispatchers.IO) { examTimer.remainingMs(examId, nisn, examEndAtMs) }
+                val state = _uiState.value as? UiState.InExam ?: break
+                if (remaining <= 0) {
+                    if (autoSubmitAndFinish()) break
+                    continue // submit failed, retried next second
                 }
+                _uiState.value = state.copy(remainingMs = remaining)
+                if (++ticks % 10 == 0) withContext(Dispatchers.IO) { examTimer.persist(examId, nisn, remaining, clock.nowMs() == null) }
             }
         }
+    }
+
+    /** Queued behind pending answer saves. True when the exam is submitted (now or earlier) and the receipt is shown. */
+    private suspend fun autoSubmitAndFinish(): Boolean {
+        val state = _uiState.value as? UiState.InExam ?: return false
+        val owner = nisn
+        try {
+            writes.withLock { AutoSubmit.runIfDue(state.examId, owner, examTimer, examEndAtMs, answerRepo) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.e("ExamViewModel", "Failed to auto-submit", e)
+            return false
+        }
+        Scheduler.kickSyncNow(app)
+        return finishExam()
     }
 
     fun selectOption(questionId: String, optionId: String, isMulti: Boolean) {
@@ -310,6 +321,7 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
 
         val owner = nisn
         viewModelScope.launch {
+            var ended = false
             writes.withLock {
                 try {
                     answerRepo.save(state.examId, owner, questionId, newSelections)
@@ -317,6 +329,7 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    ended = e is ExamEndedException
                     android.util.Log.e("ExamViewModel", "Failed to save answer", e)
                     // show what is really stored instead of an answer that was never saved
                     // only the failed question; answers saved meanwhile stay as shown
@@ -327,6 +340,7 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
                     }
                 }
             }
+            if (ended) autoSubmitAndFinish() // time ran out between ticks
         }
     }
 
@@ -384,22 +398,22 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
         _uiState.value = state.copy(message = null)
     }
 
-    private fun finishExam() {
-        timerJob?.cancel()
-        heartbeat.stop()
-
-        val state = _uiState.value as? UiState.InExam
-        val answeredCount = state?.selectedAnswers?.count { it.value.isNotEmpty() } ?: 0
-
+    /** Shows the receipt built from the stored SUBMIT row; false (state unchanged) if nothing was submitted. */
+    private suspend fun finishExam(): Boolean {
+        val state = _uiState.value as? UiState.InExam ?: return false
+        val receipt = answerRepo.receipt(state.examId, nisn) ?: return false
         _uiState.value = UiState.Submitted(
             studentName = session.studentName.orEmpty(),
             nisn = nisn,
-            examTitle = state?.examTitle.orEmpty(),
-            answeredCount = answeredCount,
-            receiptCode = "TRX-MN3-2024-${(1000000..9999999).random()}",
-            timestampWib = "16 Nov 2026, 09:15:22 WIB",
-            checksumSha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            examTitle = state.examTitle,
+            answeredCount = state.selectedAnswers.count { it.value.isNotEmpty() },
+            receiptCode = receipt.code,
+            timestampWib = formatWib(receipt.submittedAt),
+            checksumSha256 = receipt.checksum
         )
+        timerJob?.cancel() // last: finishExam may be running inside timerJob
+        heartbeat.stop()
+        return true
     }
 
     /**
@@ -407,7 +421,7 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
      * Timestamps use the trusted clock.
      */
     fun onSignal(signal: Signal) {
-        // ponytail: wall clock until the first server sync, CLOCK_UNVERIFIED marking comes with Task 10b
+        // ponytail: wall clock until the first server sync; ExamTimer.resume records CLOCK_UNVERIFIED
         val now = clock.nowMs() ?: System.currentTimeMillis()
         val before = _uiState.value
         // warn at once on leave; the APP_EXIT row (with its real duration) is written when the tracker closes the span
@@ -480,3 +494,8 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
         _uiState.value = state.copy(activeViolation = null)
     }
 }
+
+private val wibFormat = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm:ss 'WIB'", Locale("id", "ID")).withZone(ZoneId.of("Asia/Jakarta"))
+
+/** Stored times are UTC epoch millis; people read WIB. */
+internal fun formatWib(epochMs: Long): String = wibFormat.format(Instant.ofEpochMilli(epochMs))

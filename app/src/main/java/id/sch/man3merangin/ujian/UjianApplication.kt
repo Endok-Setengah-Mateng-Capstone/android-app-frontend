@@ -12,7 +12,16 @@ import id.sch.man3merangin.ujian.data.ViolationRepository
 import id.sch.man3merangin.ujian.data.db.AppDatabase
 import id.sch.man3merangin.ujian.data.net.ExamApi
 import id.sch.man3merangin.ujian.data.net.HttpExamApi
-import id.sch.man3merangin.ujian.time.MemoryClockStore
+import android.provider.Settings
+import id.sch.man3merangin.ujian.exam.AutoSubmit
+import id.sch.man3merangin.ujian.exam.DbSessionStore
+import id.sch.man3merangin.ujian.exam.ExamTimer
+import id.sch.man3merangin.ujian.time.PrefsClockStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import id.sch.man3merangin.ujian.time.TrustedClock
 import id.sch.man3merangin.ujian.violation.AlarmPlayer
 import id.sch.man3merangin.ujian.violation.IAlarmPlayer
@@ -40,7 +49,10 @@ class UjianApplication : Application(), ViewModelStoreOwner {
         session = Session(prefs)
         database = AppDatabase.build(this)
 
-        clock = TrustedClock(store = MemoryClockStore())
+        clock = TrustedClock(
+            boot = { Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1).toString() },
+            store = PrefsClockStore(getSharedPreferences("trusted_clock", MODE_PRIVATE))
+        )
 
         api = HttpExamApi(
             baseUrl = BuildConfig.API_BASE_URL,
@@ -48,10 +60,30 @@ class UjianApplication : Application(), ViewModelStoreOwner {
             deviceIdProvider = { DeviceId.get(prefs) }
         )
 
-        answerRepository = AnswerRepository(database)
+        val timer = ExamTimer(clock, store = DbSessionStore(database))
+        answerRepository = AnswerRepository(
+            database,
+            clock = { clock.nowMs() ?: System.currentTimeMillis() },
+            isEnded = { examId, nisn ->
+                val endAt = runBlocking { database.examPackageDao().getById(examId)?.endAt }
+                endAt != null && timer.remainingMs(examId, nisn, endAt) <= 0
+            }
+        )
         violationRepository = ViolationRepository(database)
         examRepository = ExamRepository(api, database, clock)
         alarmPlayer = AlarmPlayer(this)
+
+        // app open: exams whose time ran out while the app was closed or the phone was off are submitted now
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                AutoSubmit.runAllDue(database, timer, answerRepository)
+                Scheduler.kickSyncNow(this@UjianApplication)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("UjianApplication", "app-open auto-submit failed", e)
+            }
+        }
 
         try {
             Scheduler.schedulePackages(this)

@@ -40,4 +40,21 @@ class MigrationTest {
         val db = helper.runMigrationsAndValidate("mig2.db", 3, true, AppDatabase.MIGRATION_2_3)
         db.query("SELECT published FROM exam_packages").use { it.moveToFirst(); assertEquals(1, it.getInt(0)) }
     }
+
+    @Test fun migrationToV5KeepsRows() {
+        helper.createDatabase("mig4.db", 4).apply {
+            execSQL("INSERT INTO exam_sessions (examId, nisn, remainingMs, snapshotElapsed, clockUnverified) VALUES ('e','A',5000,9,1)")
+            execSQL("INSERT INTO answers (examId, nisn, questionId, selected, answeredAt) VALUES ('e','A','q1','a',3)")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate("mig4.db", 5, true, AppDatabase.MIGRATION_4_5)
+        db.query("SELECT remainingMs, clockUnverified, submitId, submittedAt FROM exam_sessions").use {
+            it.moveToFirst()
+            assertEquals(5000L, it.getLong(0))
+            assertEquals(1, it.getInt(1))
+            assertEquals(true, it.isNull(2))
+            assertEquals(0L, it.getLong(3))
+        }
+        db.query("SELECT selected FROM answers").use { it.moveToFirst(); assertEquals("a", it.getString(0)) }
+    }
 }
