@@ -1,6 +1,7 @@
 package id.sch.man3merangin.ujian.work
 
 import id.sch.man3merangin.ujian.data.AnswerRepository
+import id.sch.man3merangin.ujian.data.BlockedExams
 import id.sch.man3merangin.ujian.data.net.DeviceMismatchException
 import id.sch.man3merangin.ujian.data.net.ExamApi
 import id.sch.man3merangin.ujian.time.TrustedClock
@@ -18,7 +19,9 @@ class Heartbeat(
     private val clock: TrustedClock,
     private val scope: CoroutineScope,
     private val intervalMs: Long = 30_000L,
-    private val onMismatch: () -> Unit = {}
+    private val blocked: BlockedExams = BlockedExams(),
+    private val onMismatch: () -> Unit = {},
+    private val onUnblocked: () -> Unit = {}
 ) {
     private var job: Job? = null
 
@@ -30,11 +33,12 @@ class Heartbeat(
                 try {
                     val answeredCount = answers.load(examId, nisn).count { it.value.isNotEmpty() }
                     clock.sync(api.heartbeat(examId, answeredCount))
+                    if (blocked.unblock(examId)) onUnblocked() // the guru reset this device: queued rows can go out
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: DeviceMismatchException) {
-                    onMismatch() // stop pinging this exam; the guru decides
-                    return@launch
+                    // keeps pinging: the first success after the guru resets the device lifts the block
+                    if (blocked.block(examId)) onMismatch()
                 } catch (_: Exception) {
                     // offline or server error: ignored, never queued; the next tick retries
                 }

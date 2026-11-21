@@ -23,7 +23,8 @@ sealed interface DownloadResult {
 class ExamRepository(
     private val api: ExamApi,
     private val db: AppDatabase,
-    private val clock: TrustedClock
+    private val clock: TrustedClock,
+    val blocked: BlockedExams = BlockedExams()
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -67,18 +68,13 @@ class ExamRepository(
                             startAt = env.startAt,
                             endAt = env.endAt,
                             envelopeJson = json.encodeToString(env),
-                            version = exam.version
+                            version = exam.version,
+                            readyAcked = false
                         )
                     )
-                    try {
-                        api.ready(exam.examId, exam.version)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        // ponytail: the package is kept; the server learns readiness from the next heartbeat, retry ready() if that proves too late
-                    }
                     count++
                 }
+                sendReady(exam.examId)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -86,6 +82,21 @@ class ExamRepository(
             }
         }
         return RefreshResult(count, failures)
+    }
+
+    /** POST /ready for a package the server has not acknowledged yet; a failure keeps the package and is retried on the next refresh. */
+    private suspend fun sendReady(examId: String) {
+        val pkg = db.examPackageDao().getById(examId)?.takeIf { !it.readyAcked } ?: return
+        try {
+            api.ready(examId, pkg.version)
+            db.examPackageDao().markReadyAcked(examId, pkg.version)
+            blocked.unblock(examId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: DeviceMismatchException) {
+            blocked.block(examId)
+        } catch (_: Exception) {
+        }
     }
 
     /** Button "Unduh sekarang": the same download as the periodic worker, run directly (not through WorkManager). */
@@ -105,10 +116,12 @@ class ExamRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: DeviceMismatchException) {
+            blocked.block(examId)
             throw e
         } catch (_: Exception) {
             return
         }
+        blocked.unblock(examId)
         db.withTransaction {
             val sessions = db.examSessionDao()
             if (sessions.get(examId, nisn)?.submitId != null) return@withTransaction

@@ -9,6 +9,9 @@ import id.sch.man3merangin.ujian.data.net.DeviceMismatchException
 import id.sch.man3merangin.ujian.data.net.SyncItem
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class SyncWorker(
     appContext: Context,
@@ -24,6 +27,11 @@ class SyncWorker(
         app.recoverAndAutoSubmit()
 
         val session = app.session
+        val blocked = app.examRepository.blocked
+        // a blocked exam (409 DEVICE_MISMATCH) keeps its rows: the server would ack and drop them
+        fun isBlocked(payload: String) = runCatching {
+            blocked.isBlocked(Json.parseToJsonElement(payload).jsonObject["examId"]!!.jsonPrimitive.content)
+        }.getOrDefault(false)
         var result: Result = Result.success()
         for (owner in db.outboxDao().pendingNisns()) {
             // ponytail: '' = rows from before migration 1->2, sent with the active session
@@ -31,7 +39,8 @@ class SyncWorker(
             try {
                 // drain in batches of 50; stop when empty or the server accepts none of the rows sent
                 while (true) {
-                    val rows = db.outboxDao().pending(owner, 50)
+                    // ponytail: scans up to 5000 queued rows to skip blocked exams; an SQL filter on examId if queues grow beyond that
+                    val rows = db.outboxDao().pending(owner, 5000).filterNot { isBlocked(it.payloadJson) }.take(50)
                     if (rows.isEmpty()) break
                     val accepted = api.sync(rows.map { SyncItem(it.id, it.kind, it.payloadJson) }, token).acceptedIds
                     if (accepted.isEmpty()) result = Result.retry() // abnormal: server always acks a 2xx batch

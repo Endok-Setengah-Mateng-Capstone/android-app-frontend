@@ -67,4 +67,28 @@ class ExamRepositoryReadyTest {
         repo.refresh()
         assertTrue(repo.missing().isEmpty())
     }
+
+    @Test fun readyRetriedOnNextRefresh() = runBlocking {
+        fake.failReady = true
+        repo.refresh()
+        assertEquals(0, fake.readyCount)
+        assertEquals(false, db.examPackageDao().getAll().single().readyAcked)
+        fake.failReady = false
+        assertEquals(0, repo.refresh().downloaded) // nothing new to download, ready still goes out
+        assertEquals(1, fake.readyCount)
+        assertEquals(true, db.examPackageDao().getAll().single().readyAcked)
+        repo.refresh()
+        assertEquals(1, fake.readyCount)
+    }
+
+    @Test fun readyMismatchBlocksExamAndSuccessUnblocks() = runBlocking {
+        val blocked = BlockedExams()
+        val r = ExamRepository(fake, db, clock(), blocked)
+        fake.mismatch = true
+        r.refresh()
+        assertTrue(blocked.isBlocked("exam-bio-fikih-01"))
+        fake.mismatch = false
+        r.refresh()
+        assertTrue(!blocked.isBlocked("exam-bio-fikih-01"))
+    }
 }

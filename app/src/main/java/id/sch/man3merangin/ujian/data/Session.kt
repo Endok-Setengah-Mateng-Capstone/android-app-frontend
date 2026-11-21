@@ -34,16 +34,3 @@ class Session(private val prefs: SharedPreferences) {
 }
 
 private const val TOKEN_PREFIX = "owner_token_"
-
-object DeviceId {
-    private const val KEY_DEVICE_ID = "app_device_uuid"
-
-    fun get(prefs: SharedPreferences): String {
-        var id = prefs.getString(KEY_DEVICE_ID, null)
-        if (id.isNullOrBlank()) {
-            id = UUID.randomUUID().toString()
-            prefs.edit().putString(KEY_DEVICE_ID, id).apply()
-        }
-        return id
-    }
-}

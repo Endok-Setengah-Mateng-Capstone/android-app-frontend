@@ -6,6 +6,8 @@ import id.sch.man3merangin.ujian.data.ViolationRepository
 import id.sch.man3merangin.ujian.violation.Detected
 import id.sch.man3merangin.ujian.violation.ViolationCategory
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -90,5 +92,28 @@ class OpenSpanTest {
         m.query("SELECT id FROM violations").use { assertEquals(1, it.count) }
         m.execSQL("INSERT INTO open_spans (examId, nisn, category, startedAt, startedElapsed, bootId, questionNo) VALUES ('e','A','APP_EXIT',1,2,'7',3)")
         m.query("SELECT COUNT(*) FROM open_spans").use { it.moveToFirst(); assertEquals(1, it.getInt(0)) }
+    }
+
+    @Test fun concurrentRecoveriesRecordExactlyOneAppExit() = runBlocking {
+        repeat(20) { i ->
+            db.clearAllTables()
+            open()
+            val a = async(Dispatchers.IO) { repo.recoverOpenSpan("e1", "A", 9000L, 6500L, "7", 100_000L) }
+            val b = async(Dispatchers.IO) { ViolationRepository(db).recoverOpenSpan("e1", "A", 9000L, 6500L, "7", 100_000L) }
+            a.await(); b.await()
+            assertEquals("round $i", 1, db.violationDao().forUser("e1", "A").size)
+            assertEquals("round $i", 1, db.outboxDao().pending(10).size)
+        }
+    }
+
+    @Test fun openingNewSpanRecoversExistingOrphanFirst() = runBlocking {
+        open() // orphan from a dead process: away since 1000 (elapsed 500)
+        repo.openSpan("e1", "A", ViolationCategory.INCOMING_CALL, startedAt = 5000L, startedElapsed = 4500L, bootId = "7", questionNo = 3)
+        val v = db.violationDao().forUser("e1", "A").single()
+        assertEquals("APP_EXIT", v.category)
+        assertEquals(4000L, v.durationMs)
+        val open = db.openSpanDao().get("e1", "A")!!
+        assertEquals("INCOMING_CALL", open.category)
+        assertEquals(5000L, open.startedAt)
     }
 }

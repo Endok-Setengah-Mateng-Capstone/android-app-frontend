@@ -32,6 +32,7 @@ fun ExamApp(viewModel: ExamViewModel) {
             exams = current.exams,
             missing = current.missing,
             downloading = current.downloading,
+            error = current.error,
             refreshing = current.refreshing,
             onOpen = viewModel::openToken,
             onRefresh = viewModel::showList,

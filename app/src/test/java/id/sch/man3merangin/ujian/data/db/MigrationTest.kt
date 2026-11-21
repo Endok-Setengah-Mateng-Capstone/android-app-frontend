@@ -80,4 +80,13 @@ class MigrationTest {
         db.query("SELECT published FROM exam_packages").use { it.moveToFirst(); assertEquals(1, it.getInt(0)) }
         db.query("SELECT nisn, attempts FROM sync_outbox").use { it.moveToFirst(); assertEquals("", it.getString(0)); assertEquals(2, it.getInt(1)) }
     }
+
+    @Test fun migration5To6KeepsPackagesAcked() {
+        helper.createDatabase("mig5.db", 5).apply {
+            execSQL("INSERT INTO exam_packages (examId, title, startAt, endAt, envelopeJson, version, published) VALUES ('e','t',1,2,'{}',3,1)")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate("mig5.db", 6, true, AppDatabase.MIGRATION_5_6)
+        db.query("SELECT version, readyAcked FROM exam_packages").use { it.moveToFirst(); assertEquals(3, it.getInt(0)); assertEquals(1, it.getInt(1)) }
+    }
 }

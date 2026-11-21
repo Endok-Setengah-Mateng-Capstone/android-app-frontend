@@ -60,6 +60,9 @@ interface ExamPackageDao {
     @Query("UPDATE exam_packages SET published = (examId IN (:ids))")
     suspend fun setPublished(ids: List<String>)
 
+    @Query("UPDATE exam_packages SET readyAcked = 1 WHERE examId = :examId AND version = :version")
+    suspend fun markReadyAcked(examId: String, version: Int)
+
     @Query("DELETE FROM exam_packages WHERE examId = :examId")
     suspend fun delete(examId: String)
 }

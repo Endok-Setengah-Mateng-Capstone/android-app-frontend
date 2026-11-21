@@ -296,6 +296,15 @@ class ExamFlowTest {
         waitGone("Belum diunduh")
     }
 
+    @Test fun downloadNowFailureShowsError() {
+        fake.failDownload = true
+        launch()
+        login()
+        waitText("Belum diunduh")
+        rule.onNodeWithText("Unduh sekarang").performClick()
+        waitText("Gagal mengunduh paket ujian")
+    }
+
     @Test fun wibFormatShiftsUtcPlusSeven() {
         assertEquals("1 Jan 1970, 07:00:00 WIB", formatWib(0L))
     }

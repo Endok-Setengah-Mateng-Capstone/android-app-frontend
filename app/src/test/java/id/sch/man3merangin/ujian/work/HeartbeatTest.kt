@@ -1,6 +1,7 @@
 package id.sch.man3merangin.ujian.work
 
 import id.sch.man3merangin.ujian.data.AnswerRepository
+import id.sch.man3merangin.ujian.data.BlockedExams
 import id.sch.man3merangin.ujian.data.db.AppDatabase
 import id.sch.man3merangin.ujian.data.net.FakeExamApi
 import id.sch.man3merangin.ujian.time.MemoryClockStore
@@ -30,11 +31,13 @@ class HeartbeatTest {
     private val clock = TrustedClock(elapsed = { 1_000L }, store = MemoryClockStore())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var mismatches = 0
+    private var unblocked = 0
+    private val blocked = BlockedExams()
     private lateinit var hb: Heartbeat
 
     @Before fun setUp() {
         db = AppDatabase.inMemory(RuntimeEnvironment.getApplication())
-        hb = Heartbeat(fake, AnswerRepository(db), clock, scope, intervalMs = 20L, onMismatch = { mismatches++ })
+        hb = Heartbeat(fake, AnswerRepository(db), clock, scope, intervalMs = 20L, blocked = blocked, onMismatch = { mismatches++ }, onUnblocked = { unblocked++ })
     }
 
     @After fun tearDown() {
@@ -53,6 +56,8 @@ class HeartbeatTest {
         assertNull(clock.nowMs())
         hb.start("e1", "A")
         waitUntil { clock.nowMs() != null }
+        hb.stop() // sync is not atomic: stop re-syncing before the final read
+        runBlocking { delay(60) }
         assertEquals(5_000_000L, clock.nowMs())
     }
 
@@ -74,12 +79,14 @@ class HeartbeatTest {
         assertEquals(n, fake.heartbeatCount)
     }
 
-    @Test fun deviceMismatchStopsHeartbeatAndNotifies() {
+    @Test fun mismatchBlocksNotifiesOnceAndKeepsPingingUntilGuruResets() {
         fake.mismatch = true
         hb.start("e1", "A")
-        waitUntil { mismatches == 1 }
-        runBlocking { delay(150) }
-        assertEquals(1, fake.heartbeatCount)
+        waitUntil { fake.heartbeatCount >= 3 }
         assertEquals(1, mismatches)
+        assertTrue(blocked.isBlocked("e1"))
+        fake.mismatch = false
+        waitUntil { unblocked == 1 }
+        assertTrue(!blocked.isBlocked("e1"))
     }
 }

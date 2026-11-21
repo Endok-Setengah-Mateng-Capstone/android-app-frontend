@@ -32,6 +32,7 @@ fun ExamListScreen(
     exams: List<ExamPackageEntity>,
     missing: List<ExamSummary>,
     downloading: Boolean,
+    error: String?,
     refreshing: Boolean,
     onOpen: (ExamPackageEntity) -> Unit,
     onRefresh: () -> Unit,
@@ -80,6 +81,8 @@ fun ExamListScreen(
                 color = colors.onSurfaceVariant
             )
         }
+
+        if (error != null) Text(error, style = MaterialTheme.typography.bodyMedium, color = colors.error)
 
         if (missing.isNotEmpty()) {
             TextButton(onClick = onDownloadNow, enabled = !downloading, modifier = Modifier.heightIn(min = TapTarget)) {

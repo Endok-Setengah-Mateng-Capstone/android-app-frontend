@@ -14,6 +14,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
@@ -86,5 +87,16 @@ class RestoreAnswersTest {
         down.restoreAnswers("e1", "A")
         fake.mismatch = true
         try { repo.restoreAnswers("e1", "A"); fail() } catch (_: DeviceMismatchException) {}
+    }
+
+    @Test fun restoreMismatchBlocksAndSuccessUnblocks() = runBlocking {
+        val blocked = BlockedExams()
+        val r = ExamRepository(fake, db, clock(), blocked)
+        fake.mismatch = true
+        try { r.restoreAnswers("e1", "A"); fail() } catch (_: DeviceMismatchException) {}
+        assertTrue(blocked.isBlocked("e1"))
+        fake.mismatch = false
+        r.restoreAnswers("e1", "A")
+        assertTrue(!blocked.isBlocked("e1"))
     }
 }

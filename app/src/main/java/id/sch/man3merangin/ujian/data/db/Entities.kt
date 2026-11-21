@@ -12,7 +12,8 @@ data class ExamPackageEntity(
     val endAt: Long,
     val envelopeJson: String,
     val version: Int,
-    val published: Boolean = true // false once the exam disappears from GET /exams; package kept for pending answers
+    val published: Boolean = true, // false once the exam disappears from GET /exams; package kept for pending answers
+    val readyAcked: Boolean = true // false while POST /ready still has to be (re)sent
 )
 
 @Entity(

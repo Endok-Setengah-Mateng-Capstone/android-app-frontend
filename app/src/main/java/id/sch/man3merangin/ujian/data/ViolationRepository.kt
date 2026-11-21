@@ -68,7 +68,14 @@ class ViolationRepository(
     suspend fun openSpan(
         examId: String, nisn: String, category: ViolationCategory,
         startedAt: Long, startedElapsed: Long, bootId: String, questionNo: Int
-    ) = db.openSpanDao().upsert(OpenSpanEntity(examId, nisn, category.name, startedAt, startedElapsed, bootId, questionNo))
+    ) {
+        val endAt = db.examPackageDao().getById(examId)?.endAt ?: Long.MAX_VALUE
+        db.withTransaction {
+            // an orphan still stored for this exam is recorded first, or the upsert would silently replace (lose) it
+            recoverOpenSpan(examId, nisn, startedAt, startedElapsed, bootId, endAt)
+            db.openSpanDao().upsert(OpenSpanEntity(examId, nisn, category.name, startedAt, startedElapsed, bootId, questionNo))
+        }
+    }
 
     /**
      * Recovers every orphaned span (any exam, any NISN) except [isLive] ones. Called on app start and before each sync,
@@ -97,14 +104,17 @@ class ViolationRepository(
      * Same boot: duration from the monotonic clock. Rebooted: wall-clock gap, capped at the exam end.
      */
     suspend fun recoverOpenSpan(examId: String, nisn: String, nowMs: Long, elapsedMs: Long, bootId: String, endAt: Long) {
-        val s = db.openSpanDao().get(examId, nisn) ?: return
-        // ponytail: BOOT_COUNT may be unavailable (-1 both times); elapsed < startedElapsed then still reveals a reboot
-        val sameBoot = s.bootId == bootId && elapsedMs >= s.startedElapsed
-        val duration = if (sameBoot) elapsedMs - s.startedElapsed else minOf(nowMs, endAt) - s.startedAt
-        record(
-            examId, nisn,
-            Detected(ViolationCategory.valueOf(s.category), s.startedAt, duration.coerceAtLeast(0L)),
-            s.questionNo, closesSpan = true
-        )
+        // read, violation + outbox rows and delete in ONE transaction: a concurrent recovery finds the row gone
+        db.withTransaction {
+            val s = db.openSpanDao().get(examId, nisn) ?: return@withTransaction
+            // ponytail: BOOT_COUNT may be unavailable (-1 both times); elapsed < startedElapsed then still reveals a reboot
+            val sameBoot = s.bootId == bootId && elapsedMs >= s.startedElapsed
+            val duration = if (sameBoot) elapsedMs - s.startedElapsed else minOf(nowMs, endAt) - s.startedAt
+            record(
+                examId, nisn,
+                Detected(ViolationCategory.valueOf(s.category), s.startedAt, duration.coerceAtLeast(0L)),
+                s.questionNo, closesSpan = true
+            )
+        }
     }
 }

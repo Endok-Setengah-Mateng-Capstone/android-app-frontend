@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import android.preference.PreferenceManager
 import id.sch.man3merangin.ujian.data.AnswerRepository
+import id.sch.man3merangin.ujian.data.BlockedExams
 import id.sch.man3merangin.ujian.data.DeviceId
 import id.sch.man3merangin.ujian.data.ExamRepository
 import id.sch.man3merangin.ujian.data.Session
@@ -72,7 +73,7 @@ class UjianApplication : Application(), ViewModelStoreOwner {
             }
         )
         violationRepository = ViolationRepository(database)
-        examRepository = ExamRepository(api, database, clock)
+        examRepository = ExamRepository(api, database, clock, BlockedExams(getSharedPreferences("blocked_exams", MODE_PRIVATE)))
         alarmPlayer = AlarmPlayer(this)
 
         // app open: exams whose time ran out while the app was closed or the phone was off are submitted now

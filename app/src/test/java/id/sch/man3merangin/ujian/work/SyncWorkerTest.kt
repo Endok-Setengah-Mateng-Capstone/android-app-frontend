@@ -3,7 +3,11 @@ package id.sch.man3merangin.ujian.work
 import androidx.work.ListenableWorker.Result
 import androidx.work.testing.TestListenableWorkerBuilder
 import id.sch.man3merangin.ujian.UjianApplication
+import id.sch.man3merangin.ujian.data.BlockedExams
+import id.sch.man3merangin.ujian.data.ExamRepository
 import id.sch.man3merangin.ujian.data.db.AppDatabase
+import id.sch.man3merangin.ujian.time.MemoryClockStore
+import id.sch.man3merangin.ujian.time.TrustedClock
 import id.sch.man3merangin.ujian.data.db.OutboxEntity
 import id.sch.man3merangin.ujian.data.net.ApiException
 import id.sch.man3merangin.ujian.data.net.DeviceMismatchException
@@ -131,5 +135,35 @@ class SyncWorkerTest {
         assertEquals(Result.retry(), run())
         assertEquals(1, calls)
         assertEquals(3, ids().size)
+    }
+
+    @Test fun blockedExamRowsAreNotSentNorDeletedUntilUnblocked() {
+        val blocked = BlockedExams()
+        app.examRepository = ExamRepository(fake, db, TrustedClock(elapsed = { 1L }, store = MemoryClockStore()), blocked)
+        runBlocking {
+            db.outboxDao().insert(OutboxEntity("b1", "ANSWER", """{"examId":"eB"}""", 1, 0, "A"))
+            db.outboxDao().insert(OutboxEntity("a1", "ANSWER", """{"examId":"eA"}""", 2, 0, "A"))
+        }
+        blocked.block("eB")
+        // like the real server: 200 and every item acked
+        assertEquals(Result.success(), run())
+        assertEquals(listOf("a1"), fake.receivedSyncItems.map { it.id })
+        assertEquals(listOf("b1"), ids())
+        blocked.unblock("eB")
+        assertEquals(Result.success(), run())
+        assertEquals(listOf("a1", "b1"), fake.receivedSyncItems.map { it.id })
+        assertEquals(emptyList<String>(), ids())
+    }
+
+    @Test fun blockedRowsAtTheHeadDoNotStarveOtherExams() {
+        val blocked = BlockedExams()
+        app.examRepository = ExamRepository(fake, db, TrustedClock(elapsed = { 1L }, store = MemoryClockStore()), blocked)
+        runBlocking {
+            repeat(60) { db.outboxDao().insert(OutboxEntity("b$it", "ANSWER", """{"examId":"eB"}""", it.toLong(), 0, "A")) }
+            db.outboxDao().insert(OutboxEntity("a1", "ANSWER", """{"examId":"eA"}""", 100, 0, "A"))
+        }
+        blocked.block("eB")
+        run()
+        assertEquals(listOf("a1"), fake.receivedSyncItems.map { it.id })
     }
 }
