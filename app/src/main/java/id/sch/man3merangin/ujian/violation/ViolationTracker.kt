@@ -50,6 +50,7 @@ class ViolationTracker {
     private var lastPhoneRingingMs: Long? = null
     private var lastRotationMs: Long? = null
     private var callActive = false
+    private var ringing = false
 
     // ponytail: fixed 1 s window for the stop/focus churn Android emits while recreating the activity; tune if devices are slower
     private fun rotating(nowMs: Long) = lastRotationMs?.let { nowMs - it in 0 until 1000L } ?: false
@@ -70,10 +71,14 @@ class ViolationTracker {
         when (s) {
             is Signal.PhoneRinging -> {
                 lastPhoneRingingMs = nowMs
-                callActive = true
+                ringing = true
             }
 
-            is Signal.CallStateChanged -> callActive = s.active
+            // OFFHOOK counts as an incoming call only if it followed RINGING; an outgoing call is the student's own action
+            is Signal.CallStateChanged -> {
+                callActive = s.active && ringing
+                ringing = false
+            }
 
             is Signal.ConfigRotation -> {
                 lastRotationMs = nowMs

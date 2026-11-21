@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 5,
-    "identityHash": "2426ccac4a79c5ddbbc177601b595a3f",
+    "identityHash": "0267d2be7afbcecbc510a13afe5cadf7",
     "entities": [
       {
         "tableName": "exam_packages",
@@ -214,7 +214,7 @@
       },
       {
         "tableName": "exam_sessions",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`examId` TEXT NOT NULL, `nisn` TEXT NOT NULL, `remainingMs` INTEGER NOT NULL, `snapshotElapsed` INTEGER NOT NULL, `clockUnverified` INTEGER NOT NULL, `submitId` TEXT, `submittedAt` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`examId`, `nisn`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`examId` TEXT NOT NULL, `nisn` TEXT NOT NULL, `remainingMs` INTEGER NOT NULL, `snapshotElapsed` INTEGER NOT NULL, `snapshotBootId` TEXT NOT NULL DEFAULT '', `clockUnverified` INTEGER NOT NULL, `submitId` TEXT, `submittedAt` INTEGER, `answersChecksum` TEXT, PRIMARY KEY(`examId`, `nisn`))",
         "fields": [
           {
             "fieldPath": "examId",
@@ -241,6 +241,13 @@
             "notNull": true
           },
           {
+            "fieldPath": "snapshotBootId",
+            "columnName": "snapshotBootId",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
             "fieldPath": "clockUnverified",
             "columnName": "clockUnverified",
             "affinity": "INTEGER",
@@ -256,8 +263,13 @@
             "fieldPath": "submittedAt",
             "columnName": "submittedAt",
             "affinity": "INTEGER",
-            "notNull": true,
-            "defaultValue": "0"
+            "notNull": false
+          },
+          {
+            "fieldPath": "answersChecksum",
+            "columnName": "answersChecksum",
+            "affinity": "TEXT",
+            "notNull": false
           }
         ],
         "primaryKey": {
@@ -331,7 +343,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2426ccac4a79c5ddbbc177601b595a3f')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '0267d2be7afbcecbc510a13afe5cadf7')"
     ]
   }
 }

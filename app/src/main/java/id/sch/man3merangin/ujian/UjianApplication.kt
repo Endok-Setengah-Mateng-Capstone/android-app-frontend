@@ -12,7 +12,9 @@ import id.sch.man3merangin.ujian.data.ViolationRepository
 import id.sch.man3merangin.ujian.data.db.AppDatabase
 import id.sch.man3merangin.ujian.data.net.ExamApi
 import id.sch.man3merangin.ujian.data.net.HttpExamApi
-import android.provider.Settings
+import android.os.SystemClock
+import java.util.concurrent.ConcurrentHashMap
+import id.sch.man3merangin.ujian.time.bootId
 import id.sch.man3merangin.ujian.exam.AutoSubmit
 import id.sch.man3merangin.ujian.exam.DbSessionStore
 import id.sch.man3merangin.ujian.exam.ExamTimer
@@ -50,7 +52,7 @@ class UjianApplication : Application(), ViewModelStoreOwner {
         database = AppDatabase.build(this)
 
         clock = TrustedClock(
-            boot = { Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1).toString() },
+            boot = { bootId(this) },
             store = PrefsClockStore(getSharedPreferences("trusted_clock", MODE_PRIVATE))
         )
 
@@ -60,7 +62,7 @@ class UjianApplication : Application(), ViewModelStoreOwner {
             deviceIdProvider = { DeviceId.get(prefs) }
         )
 
-        val timer = ExamTimer(clock, store = DbSessionStore(database))
+        val timer = ExamTimer(clock, store = DbSessionStore(database), boot = { bootId(this) })
         answerRepository = AnswerRepository(
             database,
             clock = { clock.nowMs() ?: System.currentTimeMillis() },
@@ -75,14 +77,8 @@ class UjianApplication : Application(), ViewModelStoreOwner {
 
         // app open: exams whose time ran out while the app was closed or the phone was off are submitted now
         CoroutineScope(Dispatchers.IO).launch {
-            try {
-                AutoSubmit.runAllDue(database, timer, answerRepository)
-                Scheduler.kickSyncNow(this@UjianApplication)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                android.util.Log.e("UjianApplication", "app-open auto-submit failed", e)
-            }
+            recoverAndAutoSubmit()
+            Scheduler.kickSyncNow(this@UjianApplication)
         }
 
         try {
@@ -90,6 +86,32 @@ class UjianApplication : Application(), ViewModelStoreOwner {
             Scheduler.pullNow(this)
         } catch (_: Throwable) {
             // Ignored in test environments where WorkManager is uninitialized
+        }
+    }
+
+    /** "examId:nisn" of away spans the running exam screen still owns; recovery must leave them alone. */
+    val liveSpans: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * App start and before every sync: record away spans orphaned by a dead process, then submit exams whose time is up.
+     * Each step is isolated so a failure never blocks the other or the outbox drain; only cancellation propagates.
+     */
+    suspend fun recoverAndAutoSubmit() {
+        try {
+            violationRepository.recoverAllOpenSpans(
+                clock.nowMs() ?: System.currentTimeMillis(), SystemClock.elapsedRealtime(), bootId(this)
+            ) { examId, nisn -> "$examId:$nisn" in liveSpans }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.e("UjianApplication", "open span recovery failed", e)
+        }
+        try {
+            AutoSubmit.runAllDue(database, ExamTimer(clock, store = DbSessionStore(database), boot = { bootId(this) }), answerRepository)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.e("UjianApplication", "auto-submit failed", e)
         }
     }
 

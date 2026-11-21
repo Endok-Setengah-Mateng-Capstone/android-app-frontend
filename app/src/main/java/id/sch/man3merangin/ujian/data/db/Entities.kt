@@ -57,10 +57,14 @@ data class ExamSessionEntity(
     val nisn: String,
     val remainingMs: Long,
     val snapshotElapsed: Long,
+    /** Boot (BOOT_COUNT) the snapshot was taken in; "" when unavailable. */
+    @ColumnInfo(defaultValue = "''") val snapshotBootId: String,
     val clockUnverified: Boolean,
     /** Id of the SUBMIT outbox row once submitted (the receipt code derives from it); null while the exam is open. */
     val submitId: String? = null,
-    @ColumnInfo(defaultValue = "0") val submittedAt: Long = 0L
+    val submittedAt: Long? = null,
+    /** SHA-256 of the sorted answers, fixed inside the submit transaction. */
+    val answersChecksum: String? = null
 )
 
 /** An away span that has started but is not yet recorded as a violation; survives process death. */

@@ -62,6 +62,25 @@ class OpenSpanTest {
         assertEquals(30_000L, v.durationMs)
     }
 
+    @Test fun neverReturnedAppOpenedAfterEndRecordsExactlyOneAppExit() = runBlocking {
+        db.examPackageDao().insert(ExamPackageEntity("e1", "t", 0L, 31_000L, "{}", 1))
+        open() // away since 1000, process died
+        // next day: a fresh process runs the recovery on app start, then again before the sync
+        repeat(2) { repo.recoverAllOpenSpans(nowMs = 90_000_000L, elapsedMs = 10L, bootId = "8") }
+        val v = db.violationDao().forUser("e1", "A").single()
+        assertEquals("APP_EXIT", v.category)
+        assertEquals(30_000L, v.durationMs) // capped at the exam end
+        assertEquals(1, db.outboxDao().pending(10).count { it.kind == "VIOLATION" })
+        assertNull(db.openSpanDao().get("e1", "A"))
+    }
+
+    @Test fun liveSpanIsNotRecovered() = runBlocking {
+        open()
+        repo.recoverAllOpenSpans(nowMs = 9000L, elapsedMs = 6500L, bootId = "7", isLive = { e, n -> e == "e1" && n == "A" })
+        assertEquals(0, db.violationDao().forUser("e1", "A").size)
+        assertEquals(1000L, db.openSpanDao().get("e1", "A")!!.startedAt)
+    }
+
     @Test fun migrationAddsOpenSpanKeepsRows() {
         helper.createDatabase("mig3.db", 3).apply {
             execSQL("INSERT INTO violations (id, examId, nisn, category, startedAt, durationMs, questionNo) VALUES ('v','e','A','APP_EXIT',1,2,3)")

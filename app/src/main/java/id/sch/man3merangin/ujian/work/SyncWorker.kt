@@ -5,9 +5,6 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import id.sch.man3merangin.ujian.UjianApplication
 import id.sch.man3merangin.ujian.data.net.ApiException
-import id.sch.man3merangin.ujian.exam.AutoSubmit
-import id.sch.man3merangin.ujian.exam.DbSessionStore
-import id.sch.man3merangin.ujian.exam.ExamTimer
 import id.sch.man3merangin.ujian.data.net.DeviceMismatchException
 import id.sch.man3merangin.ujian.data.net.SyncItem
 import java.io.IOException
@@ -23,8 +20,8 @@ class SyncWorker(
         val db = app.database
         val api = app.api
 
-        // time may have run out while the app was closed: queue the SUBMIT before draining
-        AutoSubmit.runAllDue(db, ExamTimer(app.clock, store = DbSessionStore(db)), app.answerRepository)
+        // orphaned away spans and exams whose time ran out while the app was closed are queued before draining; never throws but cancellation
+        app.recoverAndAutoSubmit()
 
         val session = app.session
         var result: Result = Result.success()

@@ -7,6 +7,7 @@ import id.sch.man3merangin.ujian.data.db.OutboxEntity
 import id.sch.man3merangin.ujian.violation.ViolationCategory
 import id.sch.man3merangin.ujian.data.db.ViolationEntity
 import id.sch.man3merangin.ujian.violation.Detected
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -68,6 +69,28 @@ class ViolationRepository(
         examId: String, nisn: String, category: ViolationCategory,
         startedAt: Long, startedElapsed: Long, bootId: String, questionNo: Int
     ) = db.openSpanDao().upsert(OpenSpanEntity(examId, nisn, category.name, startedAt, startedElapsed, bootId, questionNo))
+
+    /**
+     * Recovers every orphaned span (any exam, any NISN) except [isLive] ones. Called on app start and before each sync,
+     * so an exam the student never reopens still gets its APP_EXIT. One failing span does not block the others.
+     */
+    suspend fun recoverAllOpenSpans(
+        nowMs: Long, elapsedMs: Long, bootId: String,
+        isLive: (examId: String, nisn: String) -> Boolean = { _, _ -> false }
+    ) {
+        for (s in db.openSpanDao().all()) {
+            if (isLive(s.examId, s.nisn)) continue
+            // package gone: nothing to cap against, the wall-clock gap is used as is
+            val endAt = db.examPackageDao().getById(s.examId)?.endAt ?: Long.MAX_VALUE
+            try {
+                recoverOpenSpan(s.examId, s.nisn, nowMs, elapsedMs, bootId, endAt)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("ViolationRepository", "Failed to recover open span", e)
+            }
+        }
+    }
 
     /**
      * Records the span left open by a dead process as ONE violation and deletes it in the same transaction.

@@ -48,13 +48,36 @@ class MigrationTest {
             close()
         }
         val db = helper.runMigrationsAndValidate("mig4.db", 5, true, AppDatabase.MIGRATION_4_5)
-        db.query("SELECT remainingMs, clockUnverified, submitId, submittedAt FROM exam_sessions").use {
+        db.query("SELECT remainingMs, clockUnverified, snapshotBootId, submitId, submittedAt, answersChecksum FROM exam_sessions").use {
             it.moveToFirst()
             assertEquals(5000L, it.getLong(0))
             assertEquals(1, it.getInt(1))
-            assertEquals(true, it.isNull(2))
-            assertEquals(0L, it.getLong(3))
+            assertEquals("", it.getString(2))
+            assertEquals(true, it.isNull(3))
+            assertEquals(true, it.isNull(4))
+            assertEquals(true, it.isNull(5))
         }
         db.query("SELECT selected FROM answers").use { it.moveToFirst(); assertEquals("a", it.getString(0)) }
+    }
+
+    @Test fun fullChainFrom1To5KeepsRowsInEveryTable() {
+        helper.createDatabase("chain.db", 1).apply {
+            execSQL("INSERT INTO exam_packages (examId, title, startAt, endAt, envelopeJson, version) VALUES ('e','t',1,2,'{}',1)")
+            execSQL("INSERT INTO answers (examId, nisn, questionId, selected, answeredAt) VALUES ('e','A','q1','a',3)")
+            execSQL("INSERT INTO violations (id, examId, nisn, category, startedAt, durationMs, questionNo) VALUES ('v','e','A','APP_EXIT',1,2,3)")
+            execSQL("INSERT INTO sync_outbox (id, kind, payloadJson, createdAt, attempts) VALUES ('o','ANSWER','{}',5,2)")
+            execSQL("INSERT INTO exam_sessions (examId, nisn, remainingMs, snapshotElapsed, clockUnverified) VALUES ('e','A',5000,9,1)")
+            close()
+        }
+        helper.runMigrationsAndValidate("chain.db", 4, true, AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4).apply {
+            execSQL("INSERT INTO open_spans (examId, nisn, category, startedAt, startedElapsed, bootId, questionNo) VALUES ('e','A','APP_EXIT',1,2,'7',3)")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate("chain.db", 5, true, AppDatabase.MIGRATION_4_5)
+        for (t in listOf("exam_packages", "answers", "violations", "sync_outbox", "exam_sessions", "open_spans")) {
+            db.query("SELECT COUNT(*) FROM $t").use { it.moveToFirst(); assertEquals(t, 1, it.getInt(0)) }
+        }
+        db.query("SELECT published FROM exam_packages").use { it.moveToFirst(); assertEquals(1, it.getInt(0)) }
+        db.query("SELECT nisn, attempts FROM sync_outbox").use { it.moveToFirst(); assertEquals("", it.getString(0)); assertEquals(2, it.getInt(1)) }
     }
 }

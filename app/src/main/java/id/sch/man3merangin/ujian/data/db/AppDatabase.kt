@@ -53,8 +53,10 @@ abstract class AppDatabase : RoomDatabase() {
 
         val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE exam_sessions ADD COLUMN snapshotBootId TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE exam_sessions ADD COLUMN submitId TEXT")
-                db.execSQL("ALTER TABLE exam_sessions ADD COLUMN submittedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE exam_sessions ADD COLUMN submittedAt INTEGER")
+                db.execSQL("ALTER TABLE exam_sessions ADD COLUMN answersChecksum TEXT")
             }
         }
 

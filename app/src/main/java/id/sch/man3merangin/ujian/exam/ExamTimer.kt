@@ -2,7 +2,6 @@ package id.sch.man3merangin.ujian.exam
 
 import android.os.SystemClock
 import android.util.Log
-import id.sch.man3merangin.ujian.data.AnswerRepository
 import id.sch.man3merangin.ujian.data.ViolationRepository
 import id.sch.man3merangin.ujian.data.db.AppDatabase
 import id.sch.man3merangin.ujian.data.db.ExamSessionEntity
@@ -33,7 +32,8 @@ class ExamTimer(
     private val clock: TrustedClock,
     private val elapsed: () -> Long = { SystemClock.elapsedRealtime() },
     private val wall: () -> Long = { System.currentTimeMillis() },
-    private val store: SessionStore
+    private val store: SessionStore,
+    private val boot: () -> String = { "" } // BOOT_COUNT; "" when unavailable, then only the elapsed rule applies
 ) {
     fun remainingMs(examId: String, nisn: String, endAt: Long): Long {
         clock.nowMs()?.let { return (endAt - it).coerceAtLeast(0L) }
@@ -45,7 +45,7 @@ class ExamTimer(
             persist(examId, nisn, wallCap, clockUnverified = true)
             return wallCap
         }
-        val rebooted = curElapsed < session.snapshotElapsed // time while the phone was off is not counted
+        val rebooted = session.snapshotBootId != boot() || curElapsed < session.snapshotElapsed // time while the phone was off is not counted
         val stored = if (rebooted) session.remainingMs else session.remainingMs - (curElapsed - session.snapshotElapsed)
         val effective = stored.coerceIn(0L, wallCap)
         if (rebooted) persist(examId, nisn, effective, clockUnverified = true) // new snapshot base for this boot
@@ -53,7 +53,7 @@ class ExamTimer(
     }
 
     fun persist(examId: String, nisn: String, remainingMs: Long, clockUnverified: Boolean = false) {
-        store.put(ExamSessionEntity(examId, nisn, remainingMs, elapsed(), clockUnverified))
+        store.put(ExamSessionEntity(examId, nisn, remainingMs, elapsed(), boot(), clockUnverified))
     }
 
     /** Call when the exam (re)opens. Resuming without a trusted clock records the info event CLOCK_UNVERIFIED (no alarm). */
@@ -72,27 +72,5 @@ class ExamTimer(
             }
         }
         return remaining
-    }
-}
-
-object AutoSubmit {
-    /** Submits once when the time is up; false when not due or already submitted. Blocking timer work runs on IO. */
-    suspend fun runIfDue(examId: String, nisn: String, timer: ExamTimer, endAt: Long, answers: AnswerRepository): Boolean {
-        if (withContext(Dispatchers.IO) { timer.remainingMs(examId, nisn, endAt) } > 0) return false
-        return answers.submit(examId, nisn)
-    }
-
-    /** App open and before each sync: every started, unsubmitted exam whose time is up gets submitted. */
-    suspend fun runAllDue(db: AppDatabase, timer: ExamTimer, answers: AnswerRepository) {
-        for (s in db.examSessionDao().unsubmitted()) {
-            val endAt = db.examPackageDao().getById(s.examId)?.endAt ?: continue
-            try {
-                runIfDue(s.examId, s.nisn, timer, endAt, answers)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("AutoSubmit", "auto-submit failed, retried on the next run", e)
-            }
-        }
     }
 }

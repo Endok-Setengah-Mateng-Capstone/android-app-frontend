@@ -78,18 +78,18 @@ interface ExamSessionDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfAbsent(session: ExamSessionEntity)
 
-    @Query("UPDATE exam_sessions SET remainingMs = :remainingMs, snapshotElapsed = :snapshotElapsed, clockUnverified = :clockUnverified WHERE examId = :examId AND nisn = :nisn")
-    suspend fun updateTimer(examId: String, nisn: String, remainingMs: Long, snapshotElapsed: Long, clockUnverified: Boolean)
+    @Query("UPDATE exam_sessions SET remainingMs = :remainingMs, snapshotElapsed = :snapshotElapsed, snapshotBootId = :snapshotBootId, clockUnverified = :clockUnverified WHERE examId = :examId AND nisn = :nisn")
+    suspend fun updateTimer(examId: String, nisn: String, remainingMs: Long, snapshotElapsed: Long, snapshotBootId: String, clockUnverified: Boolean)
 
     /** Writes the timer columns only, so a concurrent timer persist can never wipe the submit receipt. */
     @Transaction
     suspend fun saveTimer(s: ExamSessionEntity) {
         insertIfAbsent(s)
-        updateTimer(s.examId, s.nisn, s.remainingMs, s.snapshotElapsed, s.clockUnverified)
+        updateTimer(s.examId, s.nisn, s.remainingMs, s.snapshotElapsed, s.snapshotBootId, s.clockUnverified)
     }
 
-    @Query("UPDATE exam_sessions SET submitId = :submitId, submittedAt = :submittedAt WHERE examId = :examId AND nisn = :nisn")
-    suspend fun markSubmitted(examId: String, nisn: String, submitId: String, submittedAt: Long)
+    @Query("UPDATE exam_sessions SET submitId = :submitId, submittedAt = :submittedAt, answersChecksum = :checksum WHERE examId = :examId AND nisn = :nisn")
+    suspend fun markSubmitted(examId: String, nisn: String, submitId: String, submittedAt: Long, checksum: String)
 
     @Query("SELECT * FROM exam_sessions WHERE examId = :examId AND nisn = :nisn LIMIT 1")
     suspend fun get(examId: String, nisn: String): ExamSessionEntity?
@@ -105,6 +105,9 @@ interface OpenSpanDao {
 
     @Query("SELECT * FROM open_spans WHERE examId = :examId AND nisn = :nisn LIMIT 1")
     suspend fun get(examId: String, nisn: String): OpenSpanEntity?
+
+    @Query("SELECT * FROM open_spans")
+    suspend fun all(): List<OpenSpanEntity>
 
     @Query("DELETE FROM open_spans WHERE examId = :examId AND nisn = :nisn")
     suspend fun delete(examId: String, nisn: String)

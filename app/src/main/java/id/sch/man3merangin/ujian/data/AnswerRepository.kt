@@ -73,6 +73,8 @@ class AnswerRepository(
 
         // withTransaction = suspend-friendly runInTransaction: one atomic Room transaction
         db.withTransaction {
+            // a submitted exam is locked; checked in the same transaction as the write so a racing submit cannot be overwritten
+            if (db.examSessionDao().get(examId, nisn)?.submitId != null) throw ExamEndedException()
             db.answerDao().upsert(answerEntity)
             db.outboxDao().insert(outboxEntity)
         }
@@ -104,19 +106,23 @@ class AnswerRepository(
         db.withTransaction {
             val dao = db.examSessionDao()
             if (dao.get(examId, nisn)?.submitId != null) return@withTransaction false
-            dao.insertIfAbsent(ExamSessionEntity(examId, nisn, 0L, 0L, false))
-            dao.markSubmitted(examId, nisn, id, now)
+            dao.insertIfAbsent(ExamSessionEntity(examId, nisn, 0L, 0L, "", false))
+            dao.markSubmitted(examId, nisn, id, now, checksum(db.answerDao().forUser(examId, nisn)))
             db.outboxDao().insert(outboxEntity)
             true
         }
     }
 
-    /** Receipt of a submitted exam: code from the SUBMIT row id, its time, SHA-256 of the sorted `questionId:selected` lines. */
+    /** Receipt of a submitted exam: code from the SUBMIT row id, its time and the checksum fixed at submit time. */
     suspend fun receipt(examId: String, nisn: String): SubmitReceipt? = withContext(Dispatchers.IO) {
-        val s = db.examSessionDao().get(examId, nisn)
-        val id = s?.submitId ?: return@withContext null
-        val lines = db.answerDao().forUser(examId, nisn).sortedBy { it.questionId }.joinToString("\n") { "${it.questionId}:${it.selected}" }
-        val sha = MessageDigest.getInstance("SHA-256").digest(lines.toByteArray()).joinToString("") { "%02x".format(it) }
-        SubmitReceipt(id.take(8).uppercase().chunked(4).joinToString("-"), s.submittedAt, sha)
+        val s = db.examSessionDao().get(examId, nisn) ?: return@withContext null
+        val id = s.submitId ?: return@withContext null
+        SubmitReceipt(id.take(8).uppercase().chunked(4).joinToString("-"), s.submittedAt ?: return@withContext null, s.answersChecksum ?: return@withContext null)
+    }
+
+    /** SHA-256 hex of the sorted `questionId:selected` lines. */
+    private fun checksum(answers: List<AnswerEntity>): String {
+        val lines = answers.sortedBy { it.questionId }.joinToString("\n") { "${it.questionId}:${it.selected}" }
+        return MessageDigest.getInstance("SHA-256").digest(lines.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 }

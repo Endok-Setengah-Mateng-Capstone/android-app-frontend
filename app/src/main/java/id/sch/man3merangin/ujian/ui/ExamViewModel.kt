@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import id.sch.man3merangin.ujian.UjianApplication
 import id.sch.man3merangin.ujian.data.ExamEndedException
+import id.sch.man3merangin.ujian.time.bootId
 import id.sch.man3merangin.ujian.data.crypto.Envelope
 import id.sch.man3merangin.ujian.data.crypto.ExamContent
 import id.sch.man3merangin.ujian.data.crypto.PackageCrypto
@@ -240,17 +241,10 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
                 selectedAnswers = loadedAnswers,
                 remainingMs = remaining
             )
-            // a span left open by a dead process becomes one violation row now
-            val owner = nisn
-            viewModelScope.launch(writer) {
-                runCatching {
-                    violationRepo.recoverOpenSpan(
-                        s.examId, owner, clock.nowMs() ?: System.currentTimeMillis(), SystemClock.elapsedRealtime(), bootId(), s.endAt
-                    )
-                }.onFailure { android.util.Log.e("ExamViewModel", "Failed to recover open span", it) }
-            }
-            // opened after the window closed: submit what is stored at once, no exam screen
-            if (remaining <= 0 && autoSubmitAndFinish()) return@launch
+            // spans left open by a dead process become violation rows now (also done at app start and before each sync)
+            viewModelScope.launch(writer) { app.recoverAndAutoSubmit() }
+            // time is up or already submitted earlier: show the receipt at once, no exam screen
+            if ((remaining <= 0 || answerRepo.receipt(s.examId, nisn) != null) && autoSubmitAndFinish()) return@launch
             heartbeat.start(s.examId, nisn)
             Scheduler.kickSyncNow(app)
             startTimerCountdown(s.examId, nisn)
@@ -263,6 +257,7 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
         tokenTicker?.cancel()
         heartbeat.stop()
         violationTracker = ViolationTracker()
+        app.liveSpans.clear() // the tracker is gone; leftover spans are recovered at the next sync
         session.clear()
         _uiState.value = UiState.LoggedOut()
     }
@@ -290,6 +285,7 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
     private suspend fun autoSubmitAndFinish(): Boolean {
         val state = _uiState.value as? UiState.InExam ?: return false
         val owner = nisn
+        flushUnsaved()
         try {
             writes.withLock { AutoSubmit.runIfDue(state.examId, owner, examTimer, examEndAtMs, answerRepo) }
         } catch (e: CancellationException) {
@@ -370,6 +366,7 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
         val state = _uiState.value as? UiState.InExam ?: return
         val owner = nisn
         viewModelScope.launch {
+            flushUnsaved()
             // queued behind pending answer saves; Submitted only once the SUBMIT row is really stored
             val ok = writes.withLock {
                 try {
@@ -441,9 +438,10 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
             val category = if (call) ViolationCategory.INCOMING_CALL else ViolationCategory.APP_EXIT
             val qNo = inExam.questions.getOrNull(inExam.currentIndex)?.no ?: 1
             val owner = nisn
+            app.liveSpans.add("${inExam.examId}:$owner") // until the closing row is stored, background recovery must not touch it
             viewModelScope.launch(writer) {
                 // ponytail: one try; a failure only loses the process-death protection for this span
-                runCatching { violationRepo.openSpan(inExam.examId, owner, category, wall, elapsed, bootId(), qNo) }
+                runCatching { violationRepo.openSpan(inExam.examId, owner, category, wall, elapsed, bootId(app), qNo) }
                     .onFailure { android.util.Log.e("ExamViewModel", "Failed to store open span", it) }
             }
         }
@@ -465,27 +463,41 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
     // one at a time and in order: an open-span write must land before the write that closes it
     private val writer = Dispatchers.IO.limitedParallelism(1)
 
-    private fun bootId() = Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1).toString()
-
+    // ponytail: in memory only; rows lost if the process dies before the next signal or submit; a durable pending table if that ever matters
     private val unsaved = ConcurrentLinkedQueue<PendingViolation>()
 
-    /** Tries twice; a row that still fails stays in memory and is retried on the next signal, never dropped. */
-    private fun persist(p: PendingViolation) {
-        viewModelScope.launch(writer) {
-            repeat(2) {
-                try {
-                    violationRepo.record(p.examId, p.owner, p.d, p.qNo, p.closesSpan)
-                    runCatching { Scheduler.enqueueSync(app) } // the row is stored; a retry would duplicate it
-                    return@launch
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    android.util.Log.e("ExamViewModel", "Failed to record violation", e)
-                }
+    /** Tries twice; false = still failing (the caller keeps the row in [unsaved]). */
+    private suspend fun write(p: PendingViolation): Boolean {
+        repeat(2) {
+            try {
+                violationRepo.record(p.examId, p.owner, p.d, p.qNo, p.closesSpan)
+                if (p.closesSpan) app.liveSpans.remove("${p.examId}:${p.owner}")
+                runCatching { Scheduler.enqueueSync(app) } // the row is stored; a retry would duplicate it
+                return true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("ExamViewModel", "Failed to record violation", e)
             }
-            unsaved.add(p)
+        }
+        return false
+    }
+
+    /** A failed row is retried on the next signal, never dropped while the process lives. */
+    private fun persist(p: PendingViolation) {
+        viewModelScope.launch(writer) { if (!write(p)) unsaved.add(p) }
+    }
+
+    /** Before a submit: rows still waiting from earlier failures are written first, in order. */
+    private suspend fun flushUnsaved() = withContext(writer) {
+        while (true) {
+            val p = unsaved.poll() ?: break
+            if (!write(p)) { unsaved.add(p); break }
         }
     }
+
+    // the tracker dies with the view model: its spans are no longer live and may be recovered
+    override fun onCleared() = app.liveSpans.clear()
 
     fun dismissViolation() {
         alarm.stop()

@@ -116,6 +116,18 @@ class ExamTimerTest {
     }
 
     @Test
+    fun rebootWithLargerUptimeStillDetected() {
+        var fakeElapsed = 50_000L
+        var boot = "7"
+        val store = FakeSessionStore()
+        val timer = ExamTimer(TrustedClock(elapsed = { fakeElapsed }, store = MemoryClockStore()), { fakeElapsed }, { 1_000_000L }, store, { boot })
+        val endAt = 1_060_000L
+        assertEquals(60_000L, timer.remainingMs("e", "n", endAt))
+        boot = "8"; fakeElapsed = 90_000L // new boot already up longer than the snapshot: elapsed alone would count 40s
+        assertEquals(60_000L, timer.remainingMs("e", "n", endAt))
+    }
+
+    @Test
     fun rebootThenCountsDownFromResumedValue() {
         var fakeElapsed = 50_000L
         val store = FakeSessionStore()

@@ -43,6 +43,24 @@ class AutoSubmitTest {
         assertEquals(1, submitRows())
     }
 
+    @Test fun saveAfterSubmitThrows() = runBlocking {
+        timer.remainingMs("e", "n", end)
+        answers.save("e", "n", "q1", setOf("a"))
+        assertTrue(answers.submit("e", "n"))
+        assertThrows(ExamEndedException::class.java) { runBlocking { answers.save("e", "n", "q1", setOf("b")) } }
+        assertEquals("a", db.answerDao().forUser("e", "n").single().selected)
+        assertEquals(1, db.outboxDao().pending(50).count { it.kind == "ANSWER" })
+    }
+
+    @Test fun receiptChecksumIsFixedAtSubmitTime() = runBlocking {
+        timer.remainingMs("e", "n", end)
+        answers.save("e", "n", "q1", setOf("a"))
+        answers.submit("e", "n")
+        val first = answers.receipt("e", "n")!!
+        db.answerDao().upsert(id.sch.man3merangin.ujian.data.db.AnswerEntity("e", "n", "q1", "z", 1L)) // tampering after submit
+        assertEquals(first, answers.receipt("e", "n"))
+    }
+
     @Test fun notDueDoesNotSubmit() = runBlocking {
         assertFalse(AutoSubmit.runIfDue("e", "n", timer, end, answers))
         assertEquals(0, submitRows())

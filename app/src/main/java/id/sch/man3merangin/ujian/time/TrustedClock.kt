@@ -1,6 +1,8 @@
 package id.sch.man3merangin.ujian.time
 
+import android.content.Context
 import android.content.SharedPreferences
+import android.provider.Settings
 import android.os.SystemClock
 
 enum class WindowState {
@@ -21,6 +23,9 @@ class MemoryClockStore(
     override var elapsedAtSync: Long = 0L,
     override var bootId: String? = null
 ) : ClockStore
+
+/** Boot counter; "-1" when the device does not expose it (callers then fall back to the elapsed-time rule). */
+fun bootId(context: Context): String = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1).toString()
 
 /** Survives process death; the offset stays valid only while the boot (and so elapsedRealtime) is the same. */
 class PrefsClockStore(private val prefs: SharedPreferences) : ClockStore {

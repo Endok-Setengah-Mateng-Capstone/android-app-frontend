@@ -199,10 +199,19 @@ class ViolationTrackerTest {
     @Test
     fun focusLossDuringActiveCallIsIncomingCall() {
         val tracker = ViolationTracker()
-        tracker.onSignal(Signal.CallStateChanged(true), 0L)
+        tracker.onSignal(Signal.PhoneRinging, 0L)
+        tracker.onSignal(Signal.CallStateChanged(true), 100L)
         tracker.onSignal(Signal.FocusLost, 30000L)
         val d = tracker.onSignal(Signal.FocusGained, 31000L).single()
         assertEquals(ViolationCategory.INCOMING_CALL, d.category)
+    }
+
+    @Test
+    fun outgoingCallLeaveIsAppExit() {
+        val tracker = ViolationTracker()
+        tracker.onSignal(Signal.CallStateChanged(true), 0L) // OFFHOOK without RINGING: the student dialed
+        tracker.onSignal(Signal.UserLeaveHint, 20000L)
+        assertEquals(ViolationCategory.APP_EXIT, tracker.onSignal(Signal.Started, 60000L).single().category)
     }
 
     @Test

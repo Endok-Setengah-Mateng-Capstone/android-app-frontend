@@ -220,6 +220,28 @@ class ExamFlowTest {
         assertEquals(sha, s.checksumSha256)
     }
 
+    @Test fun reopenSubmittedExamShowsReceipt() {
+        launch()
+        login()
+        startExam()
+        rule.runOnUiThread { vm.selectOption("q1", "a", false) }
+        waitFor { storedAnswer("212210045", "q1") == "a" }
+        rule.runOnUiThread { vm.confirmSubmit() }
+        waitFor { vm.uiState.value is UiState.Submitted }
+        val first = vm.uiState.value as UiState.Submitted
+        rule.runOnUiThread { vm.logout() }
+        waitFor { vm.uiState.value is UiState.LoggedOut }
+        // the same student opens the exam again: no new answering, the stored receipt comes back
+        login()
+        openExam()
+        enterToken(fake.token)
+        waitText("Mulai ujian")
+        rule.onNodeWithText("Mulai ujian").performClick()
+        waitFor { vm.uiState.value is UiState.Submitted }
+        assertEquals(first, vm.uiState.value)
+        assertEquals(1, runBlocking { db.outboxDao().pending("212210045", 50) }.count { it.kind == "SUBMIT" })
+    }
+
     @Test fun wibFormatShiftsUtcPlusSeven() {
         assertEquals("1 Jan 1970, 07:00:00 WIB", formatWib(0L))
     }
