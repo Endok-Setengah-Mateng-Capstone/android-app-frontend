@@ -1,6 +1,20 @@
 package id.sch.man3merangin.ujian.data.net
 
+import androidx.test.core.app.ApplicationProvider
+import id.sch.man3merangin.ujian.data.AnswerRepository
+import id.sch.man3merangin.ujian.data.ViolationRepository
+import id.sch.man3merangin.ujian.data.db.AppDatabase
+import id.sch.man3merangin.ujian.violation.Detected
+import id.sch.man3merangin.ujian.violation.ViolationCategory
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -9,7 +23,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class HttpExamApiTest {
     private lateinit var server: MockWebServer
     private lateinit var api: HttpExamApi
@@ -82,5 +101,34 @@ class HttpExamApiTest {
     @Test fun myAnswersParsesContractShape() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"answers":[{"questionId":"q","selected":["a"],"answeredAt":7}],"submittedAt":null}"""))
         assertEquals(RemoteAnswers(listOf(RemoteAnswer("q", listOf("a"), 7)), null), api.myAnswers("e1"))
+    }
+
+    // Same fixture the server (backend fixtures/sync_batch.json) parses; payloadJson strings are compared as JSON.
+    @Test fun syncItemSerializationMatchesServerFixture() = runBlocking {
+        val fixture = checkNotNull(javaClass.classLoader!!.getResource("sync_batch.json")).readText()
+        val exam = "11111111-1111-4111-8111-111111111111"
+        val ids = ArrayDeque(listOf("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3"))
+        var now = 1795136400000L
+        val db = AppDatabase.inMemory(ApplicationProvider.getApplicationContext())
+        try {
+            val answers = AnswerRepository(db, { now }, { ids.removeFirst() })
+            answers.save(exam, "N", "22222222-2222-4222-8222-222222222222", setOf("33333333-3333-4333-8333-333333333331"))
+            ViolationRepository(db) { "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2" }
+                .record(exam, "N", Detected(ViolationCategory.APP_EXIT, 1795136700000L, 4200L), 1)
+            now = 1795138200000L
+            answers.submit(exam, "N")
+            val items = db.outboxDao().pending(10).sortedBy { it.id }.map { SyncItem(it.id, it.kind, it.payloadJson) }
+            server.enqueue(MockResponse().setBody("""{"acceptedIds":[]}"""))
+            api.sync(items, "t")
+        } finally { db.close() }
+        assertEquals(normalize(Json.parseToJsonElement(fixture)), normalize(Json.parseToJsonElement(server.takeRequest().body.readUtf8())))
+    }
+
+    private fun normalize(e: JsonElement): JsonElement = when (e) {
+        is JsonObject -> JsonObject(e.mapValues { (k, v) ->
+            if (k == "payloadJson") Json.parseToJsonElement(v.jsonPrimitive.content) else normalize(v)
+        })
+        is JsonArray -> JsonArray(e.map(::normalize))
+        else -> e
     }
 }
