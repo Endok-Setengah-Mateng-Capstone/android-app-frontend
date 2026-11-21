@@ -42,6 +42,9 @@ class ViolationTracker {
     private class Span(val wall: Long, val elapsed: Long, val call: Boolean)
 
     private var away: Span? = null
+
+    /** The open away span as (wall start, elapsed start, is a call), so it can be stored while the student is away. */
+    val openAway: Triple<Long, Long, Boolean>? get() = away?.let { Triple(it.wall, it.elapsed, it.call) }
     private var focusLost: Span? = null
     private var multiWindow: Span? = null
     private var lastPhoneRingingMs: Long? = null

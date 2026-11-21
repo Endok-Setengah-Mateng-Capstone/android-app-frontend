@@ -246,10 +246,27 @@ class ExamActivitySignalsTest {
         startExam()
         vm.onSignal(Signal.NetworkLost)
         await { calls >= 2 }
-        Thread.sleep(300)
+        assertTrue(rows().none { it.category == "NETWORK_LOST" })
+        // each signal retries what is still unsaved; no timing assumption on when the failed row is parked
+        await { vm.onSignal(Signal.LowBattery); rows().any { it.category == "NETWORK_LOST" } }
+        assertTrue(rows().any { it.category == "LOW_BATTERY" })
+    }
+
+    @Test fun processDeathWhileAwayStillRecordsAppExit() {
+        startExam()
+        val c = launchActivity()
+        c.pause().userLeaving().stop()
+        advance(5000L)
+        // process dies: nothing was recorded yet, the open span is already stored
         assertTrue(rows().isEmpty())
-        vm.onSignal(Signal.LowBattery)
-        awaitRows(2)
-        assertEquals(setOf("NETWORK_LOST", "LOW_BATTERY"), rows().map { it.category }.toSet())
+        await { runBlocking { db.openSpanDao().get(examId, nisn) } != null }
+        app.viewModelStore.clear()
+        vm = ViewModelProvider(app)[ExamViewModel::class.java]
+        startExam()
+        awaitRows(1)
+        val r = rows().single()
+        assertEquals("APP_EXIT", r.category)
+        assertTrue(r.durationMs >= 5000L)
+        await { runBlocking { db.openSpanDao().get(examId, nisn) } == null }
     }
 }

@@ -2,7 +2,9 @@ package id.sch.man3merangin.ujian.data
 
 import androidx.room.withTransaction
 import id.sch.man3merangin.ujian.data.db.AppDatabase
+import id.sch.man3merangin.ujian.data.db.OpenSpanEntity
 import id.sch.man3merangin.ujian.data.db.OutboxEntity
+import id.sch.man3merangin.ujian.violation.ViolationCategory
 import id.sch.man3merangin.ujian.data.db.ViolationEntity
 import id.sch.man3merangin.ujian.violation.Detected
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +29,7 @@ class ViolationRepository(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun record(examId: String, nisn: String, d: Detected, questionNo: Int) = withContext(Dispatchers.IO) {
+    suspend fun record(examId: String, nisn: String, d: Detected, questionNo: Int, closesSpan: Boolean = false) = withContext(Dispatchers.IO) {
         val violationId = uuid()
         val violationEntity = ViolationEntity(
             id = violationId,
@@ -58,6 +60,28 @@ class ViolationRepository(
         db.withTransaction {
             db.violationDao().insert(violationEntity)
             db.outboxDao().insert(outboxEntity)
+            if (closesSpan) db.openSpanDao().delete(examId, nisn)
         }
+    }
+
+    suspend fun openSpan(
+        examId: String, nisn: String, category: ViolationCategory,
+        startedAt: Long, startedElapsed: Long, bootId: String, questionNo: Int
+    ) = db.openSpanDao().upsert(OpenSpanEntity(examId, nisn, category.name, startedAt, startedElapsed, bootId, questionNo))
+
+    /**
+     * Records the span left open by a dead process as ONE violation and deletes it in the same transaction.
+     * Same boot: duration from the monotonic clock. Rebooted: wall-clock gap, capped at the exam end.
+     */
+    suspend fun recoverOpenSpan(examId: String, nisn: String, nowMs: Long, elapsedMs: Long, bootId: String, endAt: Long) {
+        val s = db.openSpanDao().get(examId, nisn) ?: return
+        // ponytail: BOOT_COUNT may be unavailable (-1 both times); elapsed < startedElapsed then still reveals a reboot
+        val sameBoot = s.bootId == bootId && elapsedMs >= s.startedElapsed
+        val duration = if (sameBoot) elapsedMs - s.startedElapsed else minOf(nowMs, endAt) - s.startedAt
+        record(
+            examId, nisn,
+            Detected(ViolationCategory.valueOf(s.category), s.startedAt, duration.coerceAtLeast(0L)),
+            s.questionNo, closesSpan = true
+        )
     }
 }

@@ -80,3 +80,15 @@ interface ExamSessionDao {
     @Query("SELECT * FROM exam_sessions WHERE examId = :examId AND nisn = :nisn LIMIT 1")
     suspend fun get(examId: String, nisn: String): ExamSessionEntity?
 }
+
+@Dao
+interface OpenSpanDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(span: OpenSpanEntity)
+
+    @Query("SELECT * FROM open_spans WHERE examId = :examId AND nisn = :nisn LIMIT 1")
+    suspend fun get(examId: String, nisn: String): OpenSpanEntity?
+
+    @Query("DELETE FROM open_spans WHERE examId = :examId AND nisn = :nisn")
+    suspend fun delete(examId: String, nisn: String)
+}

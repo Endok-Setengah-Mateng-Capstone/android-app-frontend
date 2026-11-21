@@ -58,3 +58,15 @@ data class ExamSessionEntity(
     val snapshotElapsed: Long,
     val clockUnverified: Boolean
 )
+
+/** An away span that has started but is not yet recorded as a violation; survives process death. */
+@Entity(tableName = "open_spans", primaryKeys = ["examId", "nisn"])
+data class OpenSpanEntity(
+    val examId: String,
+    val nisn: String,
+    val category: String,
+    val startedAt: Long,
+    val startedElapsed: Long,
+    val bootId: String,
+    val questionNo: Int
+)

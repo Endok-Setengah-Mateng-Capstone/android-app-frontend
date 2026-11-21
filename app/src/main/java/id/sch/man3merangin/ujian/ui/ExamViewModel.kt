@@ -24,6 +24,7 @@ import id.sch.man3merangin.ujian.violation.ViolationTracker
 import id.sch.man3merangin.ujian.work.Heartbeat
 import id.sch.man3merangin.ujian.work.Scheduler
 import android.os.SystemClock
+import android.provider.Settings
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.CancellationException
@@ -244,6 +245,15 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
                 selectedAnswers = loadedAnswers,
                 remainingMs = examTimer.remainingMs(s.examId, nisn, examEndAtMs)
             )
+            // a span left open by a dead process becomes one violation row now
+            val owner = nisn
+            viewModelScope.launch(writer) {
+                runCatching {
+                    violationRepo.recoverOpenSpan(
+                        s.examId, owner, clock.nowMs() ?: System.currentTimeMillis(), SystemClock.elapsedRealtime(), bootId(), s.endAt
+                    )
+                }.onFailure { android.util.Log.e("ExamViewModel", "Failed to recover open span", it) }
+            }
             heartbeat.start(s.examId, nisn)
             Scheduler.kickSyncNow(app)
             startTimerCountdown(s.examId, nisn)
@@ -406,8 +416,24 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
         }
         // rows that failed to save earlier get another chance on every signal
         while (true) persist(unsaved.poll() ?: break)
+        val hadSpan = violationTracker.openAway != null
         // durations come from the monotonic clock so a trusted-clock sync mid-span cannot distort them
-        for (d in violationTracker.onSignal(signal, now, SystemClock.elapsedRealtime())) {
+        val detected = violationTracker.onSignal(signal, now, SystemClock.elapsedRealtime())
+        val opened = violationTracker.openAway
+        val inExam = before as? UiState.InExam
+        // store the span at once: if the process dies while away, the next start still records it
+        if (!hadSpan && opened != null && inExam != null) {
+            val (wall, elapsed, call) = opened
+            val category = if (call) ViolationCategory.INCOMING_CALL else ViolationCategory.APP_EXIT
+            val qNo = inExam.questions.getOrNull(inExam.currentIndex)?.no ?: 1
+            val owner = nisn
+            viewModelScope.launch(writer) {
+                // ponytail: one try; a failure only loses the process-death protection for this span
+                runCatching { violationRepo.openSpan(inExam.examId, owner, category, wall, elapsed, bootId(), qNo) }
+                    .onFailure { android.util.Log.e("ExamViewModel", "Failed to store open span", it) }
+            }
+        }
+        for (d in detected) {
             val state = _uiState.value as? UiState.InExam ?: continue
             val qNo = state.questions.getOrNull(state.currentIndex)?.no ?: 1
             // the split-screen exit only closes the row's duration; the entry already alarmed and counted
@@ -416,20 +442,25 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
                 alarm.play()
                 _uiState.value = state.copy(activeViolation = d, violationCount = state.violationCount + 1)
             }
-            persist(PendingViolation(state.examId, nisn, d, qNo))
+            persist(PendingViolation(state.examId, nisn, d, qNo, closesSpan = signal is Signal.Started))
         }
     }
 
-    private class PendingViolation(val examId: String, val owner: String, val d: Detected, val qNo: Int)
+    private class PendingViolation(val examId: String, val owner: String, val d: Detected, val qNo: Int, val closesSpan: Boolean = false)
+
+    // one at a time and in order: an open-span write must land before the write that closes it
+    private val writer = Dispatchers.IO.limitedParallelism(1)
+
+    private fun bootId() = Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1).toString()
 
     private val unsaved = ConcurrentLinkedQueue<PendingViolation>()
 
     /** Tries twice; a row that still fails stays in memory and is retried on the next signal, never dropped. */
     private fun persist(p: PendingViolation) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(writer) {
             repeat(2) {
                 try {
-                    violationRepo.record(p.examId, p.owner, p.d, p.qNo)
+                    violationRepo.record(p.examId, p.owner, p.d, p.qNo, p.closesSpan)
                     runCatching { Scheduler.enqueueSync(app) } // the row is stored; a retry would duplicate it
                     return@launch
                 } catch (e: CancellationException) {
