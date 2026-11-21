@@ -46,13 +46,14 @@ class MainActivity : ComponentActivity() {
         if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED ||
             prefs.getBoolean("phoneStateAsked", false)
         ) return
-        prefs.edit().putBoolean("phoneStateAsked", true).apply()
-        val request = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+        // marked asked only once the student answers, so a dialog killed midway is shown again
+        val asked = { prefs.edit().putBoolean("phoneStateAsked", true).apply() }
+        val request = registerForActivityResult(ActivityResultContracts.RequestPermission()) { asked() }
         AlertDialog.Builder(this)
             .setTitle("Izin status telepon")
             .setMessage("Izin ini dipakai agar panggilan telepon masuk tidak dicatat sebagai keluar dari aplikasi ujian. Isi telepon tidak dibaca.")
             .setPositiveButton("Lanjut") { _, _ -> request.launch(Manifest.permission.READ_PHONE_STATE) }
-            .setNegativeButton("Lewati", null)
+            .setNegativeButton("Lewati") { _, _ -> asked() }
             .show()
     }
 }

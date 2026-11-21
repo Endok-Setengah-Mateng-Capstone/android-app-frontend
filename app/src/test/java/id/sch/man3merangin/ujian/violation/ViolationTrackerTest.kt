@@ -64,6 +64,7 @@ class ViolationTrackerTest {
     fun ringExactlyFiveSecondsBeforeIsNotCall() {
         val tracker = ViolationTracker()
         tracker.onSignal(Signal.PhoneRinging, 1000L)
+        tracker.onSignal(Signal.CallStateChanged(false), 2000L)
         tracker.onSignal(Signal.UserLeaveHint, 6000L)
         assertEquals(ViolationCategory.APP_EXIT, tracker.onSignal(Signal.Started, 9000L).single().category)
     }
@@ -150,6 +151,7 @@ class ViolationTrackerTest {
     fun ringingOlderThanFiveSecondsDoesNotReclassify() {
         val tracker = ViolationTracker()
         tracker.onSignal(Signal.PhoneRinging, 1000L)
+        tracker.onSignal(Signal.CallStateChanged(false), 3000L) // missed call
         tracker.onSignal(Signal.UserLeaveHint, 7000L)
         val detected = tracker.onSignal(Signal.Started, 9000L)
         assertEquals(ViolationCategory.APP_EXIT, detected.single().category)
@@ -180,5 +182,45 @@ class ViolationTrackerTest {
         assertEquals(ViolationCategory.COPY_PASTE, d.category)
         assertEquals(1234L, d.startedAt)
         assertEquals(0L, d.durationMs)
+    }
+
+    @Test
+    fun answeredLongAfterRingIsIncomingCall() {
+        val tracker = ViolationTracker()
+        tracker.onSignal(Signal.PhoneRinging, 0L)
+        tracker.onSignal(Signal.CallStateChanged(true), 20000L)
+        tracker.onSignal(Signal.UserLeaveHint, 21000L)
+        tracker.onSignal(Signal.CallStateChanged(false), 60000L)
+        val d = tracker.onSignal(Signal.Started, 61000L).single()
+        assertEquals(ViolationCategory.INCOMING_CALL, d.category)
+        assertEquals(40000L, d.durationMs)
+    }
+
+    @Test
+    fun focusLossDuringActiveCallIsIncomingCall() {
+        val tracker = ViolationTracker()
+        tracker.onSignal(Signal.CallStateChanged(true), 0L)
+        tracker.onSignal(Signal.FocusLost, 30000L)
+        val d = tracker.onSignal(Signal.FocusGained, 31000L).single()
+        assertEquals(ViolationCategory.INCOMING_CALL, d.category)
+    }
+
+    @Test
+    fun leaveAfterCallEndedIsAppExit() {
+        val tracker = ViolationTracker()
+        tracker.onSignal(Signal.CallStateChanged(true), 0L)
+        tracker.onSignal(Signal.CallStateChanged(false), 10000L)
+        tracker.onSignal(Signal.UserLeaveHint, 20000L)
+        assertEquals(ViolationCategory.APP_EXIT, tracker.onSignal(Signal.Started, 21000L).single().category)
+    }
+
+    @Test
+    fun durationUsesElapsedNotWallClock() {
+        val tracker = ViolationTracker()
+        tracker.onSignal(Signal.UserLeaveHint, 1_000L, elapsedMs = 100L)
+        // wall clock jumped +1 h mid-span (clock sync); elapsed advanced 3 s
+        val d = tracker.onSignal(Signal.Started, 3_601_000L, elapsedMs = 3_100L).single()
+        assertEquals(1_000L, d.startedAt)
+        assertEquals(3_000L, d.durationMs)
     }
 }

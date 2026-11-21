@@ -23,7 +23,9 @@ import id.sch.man3merangin.ujian.violation.ViolationCategory
 import id.sch.man3merangin.ujian.violation.ViolationTracker
 import id.sch.man3merangin.ujian.work.Heartbeat
 import id.sch.man3merangin.ujian.work.Scheduler
+import android.os.SystemClock
 import java.io.IOException
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -307,9 +309,11 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
                 } catch (e: Exception) {
                     android.util.Log.e("ExamViewModel", "Failed to save answer", e)
                     // show what is really stored instead of an answer that was never saved
-                    val stored = answerRepo.load(state.examId, owner)
+                    // only the failed question; answers saved meanwhile stay as shown
+                    val stored = answerRepo.load(state.examId, owner)[questionId]
                     (_uiState.value as? UiState.InExam)?.let {
-                        _uiState.value = it.copy(selectedAnswers = stored, message = "Jawaban gagal disimpan")
+                        val answers = if (stored == null) it.selectedAnswers - questionId else it.selectedAnswers + (questionId to stored)
+                        _uiState.value = it.copy(selectedAnswers = answers, message = "Jawaban gagal disimpan")
                     }
                 }
             }
@@ -400,22 +404,41 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
         if (signal is Signal.UserLeaveHint && before is UiState.InExam && before.activeViolation == null) {
             _uiState.value = before.copy(activeViolation = Detected(ViolationCategory.APP_EXIT, now, 0L))
         }
-        for (d in violationTracker.onSignal(signal, now)) {
+        // rows that failed to save earlier get another chance on every signal
+        while (true) persist(unsaved.poll() ?: break)
+        // durations come from the monotonic clock so a trusted-clock sync mid-span cannot distort them
+        for (d in violationTracker.onSignal(signal, now, SystemClock.elapsedRealtime())) {
             val state = _uiState.value as? UiState.InExam ?: continue
             val qNo = state.questions.getOrNull(state.currentIndex)?.no ?: 1
-            if (d.category.isViolation) {
+            // the split-screen exit only closes the row's duration; the entry already alarmed and counted
+            val closesSplit = signal is Signal.MultiWindow && !signal.inMulti
+            if (d.category.isViolation && !closesSplit) {
                 alarm.play()
                 _uiState.value = state.copy(activeViolation = d, violationCount = state.violationCount + 1)
             }
-            val owner = nisn
-            viewModelScope.launch(Dispatchers.IO) {
+            persist(PendingViolation(state.examId, nisn, d, qNo))
+        }
+    }
+
+    private class PendingViolation(val examId: String, val owner: String, val d: Detected, val qNo: Int)
+
+    private val unsaved = ConcurrentLinkedQueue<PendingViolation>()
+
+    /** Tries twice; a row that still fails stays in memory and is retried on the next signal, never dropped. */
+    private fun persist(p: PendingViolation) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repeat(2) {
                 try {
-                    violationRepo.record(state.examId, owner, d, qNo)
-                    Scheduler.enqueueSync(app)
+                    violationRepo.record(p.examId, p.owner, p.d, p.qNo)
+                    runCatching { Scheduler.enqueueSync(app) } // the row is stored; a retry would duplicate it
+                    return@launch
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     android.util.Log.e("ExamViewModel", "Failed to record violation", e)
                 }
             }
+            unsaved.add(p)
         }
     }
 

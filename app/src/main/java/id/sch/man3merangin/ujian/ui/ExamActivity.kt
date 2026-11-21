@@ -84,6 +84,11 @@ class ExamActivity : ComponentActivity() {
         }
     }
 
+    private fun onCallState(state: Int) = viewModel.onSignal(
+        if (state == TelephonyManager.CALL_STATE_RINGING) Signal.PhoneRinging
+        else Signal.CallStateChanged(state == TelephonyManager.CALL_STATE_OFFHOOK)
+    )
+
     private fun registerDetectors() {
         val main = Handler(Looper.getMainLooper())
 
@@ -93,7 +98,7 @@ class ExamActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT >= 31) {
                 val cb = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
                     override fun onCallStateChanged(state: Int) {
-                        if (state == TelephonyManager.CALL_STATE_RINGING) viewModel.onSignal(Signal.PhoneRinging)
+                        onCallState(state)
                     }
                 }
                 tm?.registerTelephonyCallback(mainExecutor, cb)
@@ -103,7 +108,7 @@ class ExamActivity : ComponentActivity() {
                 val l = object : PhoneStateListener() {
                     @Deprecated("API 26-30 path")
                     override fun onCallStateChanged(state: Int, phoneNumber: String?) {
-                        if (state == TelephonyManager.CALL_STATE_RINGING) viewModel.onSignal(Signal.PhoneRinging)
+                        onCallState(state)
                     }
                 }
                 @Suppress("DEPRECATION")

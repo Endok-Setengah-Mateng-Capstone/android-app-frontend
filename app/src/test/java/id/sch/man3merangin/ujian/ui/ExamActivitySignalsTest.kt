@@ -19,7 +19,12 @@ import id.sch.man3merangin.ujian.data.net.FakeExamApi
 import id.sch.man3merangin.ujian.time.MemoryClockStore
 import id.sch.man3merangin.ujian.time.TrustedClock
 import id.sch.man3merangin.ujian.violation.IAlarmPlayer
+import android.Manifest
+import android.telephony.TelephonyManager
 import java.io.File
+import java.time.Duration
+import org.robolectric.shadows.ShadowSystemClock
+import id.sch.man3merangin.ujian.violation.Signal
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -95,6 +100,12 @@ class ExamActivitySignalsTest {
         await { vm.uiState.value is UiState.InExam }
     }
 
+    // trusted clock and SystemClock (span durations) move together
+    private fun advance(ms: Long) {
+        elapsed += ms
+        ShadowSystemClock.advanceBy(Duration.ofMillis(ms))
+    }
+
     private fun rows(): List<ViolationEntity> = runBlocking { db.violationDao().forUser(examId, nisn) }
 
     private fun awaitRows(n: Int) = await { rows().size >= n }
@@ -108,13 +119,14 @@ class ExamActivitySignalsTest {
         assertTrue(a.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
     }
 
+    // Reads the merged debug manifest (what ships), not src/main, so library/manifest-placeholder merges are covered.
     @Test fun manifestDisablesResizeable() {
         val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
-            .newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
+            .newDocumentBuilder().parse(File("build/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml"))
         val ns = "http://schemas.android.com/apk/res/android"
         val activities = doc.getElementsByTagName("activity")
         val el = (0 until activities.length).map { activities.item(it) as org.w3c.dom.Element }
-            .single { it.getAttributeNS(ns, "name") == ".ui.ExamActivity" }
+            .single { it.getAttributeNS(ns, "name").endsWith(".ui.ExamActivity") }
         assertEquals("false", el.getAttributeNS(ns, "resizeableActivity"))
         val cc = el.getAttributeNS(ns, "configChanges").split("|").toSet()
         assertEquals(setOf("orientation", "screenSize", "screenLayout", "smallestScreenSize", "keyboardHidden"), cc)
@@ -133,14 +145,18 @@ class ExamActivitySignalsTest {
         startExam()
         val c = launchActivity()
         c.pause().userLeaving().stop()
-        elapsed += 4000L
+        // the dialog shows at once; the row (with its duration) is written only when the user returns
+        assertTrue((vm.uiState.value as UiState.InExam).activeViolation != null)
+        Thread.sleep(300)
+        assertTrue(rows().isEmpty())
+        advance(4000L)
         c.restart().start().resume()
         awaitRows(1)
         Thread.sleep(300)
         val r = rows()
         assertEquals(1, r.size)
         assertEquals("APP_EXIT", r.single().category)
-        assertTrue(r.single().durationMs > 0)
+        assertEquals(4000L, r.single().durationMs)
         assertEquals(1, r.single().questionNo)
     }
 
@@ -166,7 +182,7 @@ class ExamActivitySignalsTest {
         startExam()
         val c = launchActivity()
         c.pause().userLeaving().stop()
-        elapsed += 2000L
+        advance(2000L)
         assertTrue((vm.uiState.value as UiState.InExam).activeViolation != null)
         (app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
             .setPrimaryClip(ClipData.newPlainText("x", "y"))
@@ -183,5 +199,57 @@ class ExamActivitySignalsTest {
         awaitRows(1)
         assertEquals("NETWORK_LOST", rows().single().category)
         assertEquals(0, alarm.plays)
+    }
+
+    @Test fun splitScreenEpisodePlaysAlarmOnce() {
+        startExam()
+        val a = launchActivity().get()
+        a.onMultiWindowModeChanged(true, Configuration())
+        advance(3000L)
+        a.onMultiWindowModeChanged(false, Configuration())
+        awaitRows(2)
+        val d = rows().map { it.durationMs }.sorted()
+        assertEquals(0L, d[0])
+        assertTrue(d[1] >= 3000L)
+        assertEquals(1, alarm.plays)
+        assertEquals(1, (vm.uiState.value as UiState.InExam).violationCount)
+    }
+
+    @Test fun answeredCallIsIncomingCallWithoutAlarm() {
+        shadowOf(app).grantPermissions(Manifest.permission.READ_PHONE_STATE)
+        startExam()
+        val c = launchActivity()
+        val tm = shadowOf(app.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager)
+        tm.setCallState(TelephonyManager.CALL_STATE_RINGING, "123")
+        advance(20000L)
+        tm.setCallState(TelephonyManager.CALL_STATE_OFFHOOK, "123")
+        c.pause().userLeaving().stop()
+        advance(40000L)
+        tm.setCallState(TelephonyManager.CALL_STATE_IDLE, "")
+        c.restart().start().resume()
+        awaitRows(1)
+        Thread.sleep(300)
+        assertEquals("INCOMING_CALL", rows().single().category)
+        assertEquals(0, alarm.plays)
+    }
+
+    @Test fun violationRecordFailureIsRetriedAndNeverDropped() {
+        var calls = 0
+        app.violationRepository = ViolationRepository(db, uuid = {
+            // first signal: attempt and retry both fail
+            if (++calls <= 2) error("disk full")
+            java.util.UUID.randomUUID().toString()
+        })
+        // the view model captured the old repository at creation
+        app.viewModelStore.clear()
+        vm = ViewModelProvider(app)[ExamViewModel::class.java]
+        startExam()
+        vm.onSignal(Signal.NetworkLost)
+        await { calls >= 2 }
+        Thread.sleep(300)
+        assertTrue(rows().isEmpty())
+        vm.onSignal(Signal.LowBattery)
+        awaitRows(2)
+        assertEquals(setOf("NETWORK_LOST", "LOW_BATTERY"), rows().map { it.category }.toSet())
     }
 }

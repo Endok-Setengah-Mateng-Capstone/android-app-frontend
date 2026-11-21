@@ -252,9 +252,11 @@ class ExamFlowTest {
 
     @Test fun submitWaitsForPendingSave() {
         var first = true
-        app.answerRepository = AnswerRepository(db, uuid = {
+        var tick = 0L
+        // the first (save) clock read is slow; without the write lock submit would read the clock first and finish first
+        app.answerRepository = AnswerRepository(db, clock = {
             if (first) { first = false; Thread.sleep(400) }
-            java.util.UUID.randomUUID().toString()
+            ++tick
         })
         launch()
         login()
@@ -267,7 +269,24 @@ class ExamFlowTest {
         val rows = runBlocking { db.outboxDao().pending("212210045", 50) }
         val answer = rows.single { it.kind == "ANSWER" }
         val submit = rows.single { it.kind == "SUBMIT" }
-        assertTrue(answer.createdAt <= submit.createdAt)
+        assertTrue(answer.createdAt < submit.createdAt)
+    }
+
+    @Test fun saveFailureRevertsOnlyFailedQuestion() {
+        var failing = false
+        app.answerRepository = AnswerRepository(db, uuid = {
+            if (failing) error("disk full")
+            java.util.UUID.randomUUID().toString()
+        })
+        launch()
+        login()
+        startExam()
+        rule.runOnUiThread { vm.selectOption("q1", "a", false) }
+        waitFor { storedAnswer("212210045", "q1") == "a" }
+        failing = true
+        rule.runOnUiThread { vm.selectOption("q2", "a", true) }
+        waitFor { (vm.uiState.value as? UiState.InExam)?.message == "Jawaban gagal disimpan" }
+        assertEquals(mapOf("q1" to setOf("a")), (vm.uiState.value as UiState.InExam).selectedAnswers)
     }
 
     @Test fun saveFailureRevertsSelectionAndShowsMessage() {
