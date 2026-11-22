@@ -73,7 +73,7 @@ class UjianApplication : Application(), ViewModelStoreOwner {
             }
         )
         violationRepository = ViolationRepository(database)
-        examRepository = ExamRepository(api, database, clock, BlockedExams(getSharedPreferences("blocked_exams", MODE_PRIVATE)))
+        examRepository = ExamRepository(api, database, clock, BlockedExams(getSharedPreferences("blocked_exams", MODE_PRIVATE))) { session.nisn }
         alarmPlayer = AlarmPlayer(this)
 
         // app open: exams whose time ran out while the app was closed or the phone was off are submitted now

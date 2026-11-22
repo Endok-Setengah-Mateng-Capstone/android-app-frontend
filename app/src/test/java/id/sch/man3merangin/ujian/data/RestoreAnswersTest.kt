@@ -94,9 +94,9 @@ class RestoreAnswersTest {
         val r = ExamRepository(fake, db, clock(), blocked)
         fake.mismatch = true
         try { r.restoreAnswers("e1", "A"); fail() } catch (_: DeviceMismatchException) {}
-        assertTrue(blocked.isBlocked("e1"))
+        assertTrue(blocked.isBlocked("A", "e1"))
         fake.mismatch = false
         r.restoreAnswers("e1", "A")
-        assertTrue(!blocked.isBlocked("e1"))
+        assertTrue(!blocked.isBlocked("A", "e1"))
     }
 }

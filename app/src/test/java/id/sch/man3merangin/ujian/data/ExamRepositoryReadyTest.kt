@@ -83,12 +83,35 @@ class ExamRepositoryReadyTest {
 
     @Test fun readyMismatchBlocksExamAndSuccessUnblocks() = runBlocking {
         val blocked = BlockedExams()
-        val r = ExamRepository(fake, db, clock(), blocked)
+        val r = ExamRepository(fake, db, clock(), blocked) { "A" }
         fake.mismatch = true
         r.refresh()
-        assertTrue(blocked.isBlocked("exam-bio-fikih-01"))
+        assertTrue(blocked.isBlocked("A", "exam-bio-fikih-01"))
+        assertTrue(!blocked.isBlocked("B", "exam-bio-fikih-01"))
         fake.mismatch = false
         r.refresh()
-        assertTrue(!blocked.isBlocked("exam-bio-fikih-01"))
+        assertTrue(!blocked.isBlocked("A", "exam-bio-fikih-01"))
+    }
+
+    @Test fun packageMismatchBlocksExam() = runBlocking {
+        val blocked = BlockedExams()
+        val r = ExamRepository(fake, db, clock(), blocked) { "A" }
+        fake.mismatchPackage = true
+        r.refresh()
+        assertTrue(blocked.isBlocked("A", "exam-bio-fikih-01"))
+    }
+
+    @Test fun retryBlockedUnblocksOnlyCurrentOwnerWhenServerAllows() = runBlocking {
+        val blocked = BlockedExams()
+        val r = ExamRepository(fake, db, clock(), blocked) { "A" }
+        blocked.block("A", "e1")
+        blocked.block("B", "e1")
+        fake.mismatch = true
+        r.retryBlocked()
+        assertTrue(blocked.isBlocked("A", "e1"))
+        fake.mismatch = false
+        r.retryBlocked()
+        assertTrue(!blocked.isBlocked("A", "e1"))
+        assertTrue(blocked.isBlocked("B", "e1"))
     }
 }

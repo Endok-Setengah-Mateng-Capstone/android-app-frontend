@@ -33,12 +33,12 @@ class Heartbeat(
                 try {
                     val answeredCount = answers.load(examId, nisn).count { it.value.isNotEmpty() }
                     clock.sync(api.heartbeat(examId, answeredCount))
-                    if (blocked.unblock(examId)) onUnblocked() // the guru reset this device: queued rows can go out
+                    if (blocked.unblock(nisn, examId)) onUnblocked() // the guru reset this device: queued rows can go out
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: DeviceMismatchException) {
                     // keeps pinging: the first success after the guru resets the device lifts the block
-                    if (blocked.block(examId)) onMismatch()
+                    if (blocked.block(nisn, examId)) onMismatch()
                 } catch (_: Exception) {
                     // offline or server error: ignored, never queued; the next tick retries
                 }

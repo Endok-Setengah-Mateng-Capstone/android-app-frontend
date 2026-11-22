@@ -6,6 +6,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -40,7 +42,7 @@ class HttpExamApi(
     private fun handleResponse(response: okhttp3.Response): String {
         val code = response.code
         val bodyString = response.body?.string().orEmpty()
-        if (code == 409) {
+        if (code == 409 && runCatching { json.parseToJsonElement(bodyString).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull() == "DEVICE_MISMATCH") {
             throw DeviceMismatchException()
         }
         if (!response.isSuccessful) {

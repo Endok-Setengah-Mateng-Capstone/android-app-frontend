@@ -19,8 +19,9 @@ object DeviceId {
 }
 
 /**
- * Exams for which the server answered 409 DEVICE_MISMATCH. Their outbox rows stay in Room and are not sent
- * (the server would ack and drop them); the block is lifted when ready/heartbeat/my-answers succeed again.
+ * (student, exam) pairs for which the server answered 409 DEVICE_MISMATCH (binding is per exam and NISN). Their outbox rows
+ * stay in Room and are not sent (the server would ack and quarantine them); the block is lifted when
+ * ready/heartbeat/my-answers succeed again for that same student.
  * [prefs] null = in memory only.
  */
 class BlockedExams(private val prefs: SharedPreferences? = null) {
@@ -28,15 +29,20 @@ class BlockedExams(private val prefs: SharedPreferences? = null) {
         prefs?.getStringSet(KEY, null)?.let(::addAll)
     }
 
-    fun isBlocked(examId: String) = examId in ids
+    private fun key(nisn: String, examId: String) = "$nisn|$examId"
+
+    fun isBlocked(nisn: String, examId: String) = key(nisn, examId) in ids
+
+    /** Exam ids blocked for [nisn]. */
+    fun examsOf(nisn: String) = ids.filter { it.startsWith("$nisn|") }.map { it.substringAfter('|') }
 
     /** True when newly blocked. */
-    @Synchronized fun block(examId: String) = ids.add(examId).also { if (it) save() }
+    @Synchronized fun block(nisn: String, examId: String) = ids.add(key(nisn, examId)).also { if (it) save() }
 
     /** True when it was blocked. */
-    @Synchronized fun unblock(examId: String) = ids.remove(examId).also { if (it) save() }
+    @Synchronized fun unblock(nisn: String, examId: String) = ids.remove(key(nisn, examId)).also { if (it) save() }
 
     private fun save() { prefs?.edit()?.putStringSet(KEY, HashSet(ids))?.commit() }
 
-    private companion object { const val KEY = "blocked_exams" }
+    private companion object { const val KEY = "blocked_exams_v2" }
 }

@@ -18,6 +18,7 @@ class FakeExamApi : ExamApi {
     var failHeartbeat = false
     var heartbeatCount = 0
     var mismatch = false // exam-scoped routes answer 409 DEVICE_MISMATCH
+    var mismatchPackage = false // GET package answers 409 DEVICE_MISMATCH
     var remote = RemoteAnswers(emptyList(), null)
     var token = "MN3-9X4"
     var startAt: Long = System.currentTimeMillis() - 3600_000L
@@ -94,6 +95,7 @@ class FakeExamApi : ExamApi {
         else listOf(ExamSummary("exam-bio-fikih-01", "Biologi & Fikih Lingkungan", 1, startAt, endAt))
 
     override suspend fun downloadPackage(examId: String): Envelope {
+        if (mismatchPackage) throw DeviceMismatchException()
         if (failDownload) throw ApiException(500)
         return sampleEnvelope()
     }

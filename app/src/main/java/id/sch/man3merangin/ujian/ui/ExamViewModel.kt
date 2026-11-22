@@ -284,7 +284,7 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
                 questions = arranged.questions,
                 selectedAnswers = loadedAnswers,
                 remainingMs = remaining,
-                message = if (examRepo.blocked.isBlocked(s.examId)) DeviceMismatchException().message else null
+                message = if (examRepo.blocked.isBlocked(nisn, s.examId)) DeviceMismatchException().message else null
             )
             // spans left open by a dead process become violation rows now (also done at app start and before each sync)
             viewModelScope.launch(writer) { app.recoverAndAutoSubmit() }

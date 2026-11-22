@@ -5,6 +5,7 @@ import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -21,6 +22,18 @@ class DeviceIdTest {
         assertEquals(id, DeviceId.get(prefs("a"))) // persisted, not per instance
         assertEquals(36, id.length)
         assertNotEquals(id, DeviceId.get(prefs("b")))
+    }
+
+    @Test fun blockIsPerStudentAndExam() {
+        val b = BlockedExams(prefs("blk"))
+        b.block("A", "e1")
+        assertTrue(b.isBlocked("A", "e1"))
+        assertTrue(!b.isBlocked("B", "e1"))
+        assertTrue(!b.unblock("B", "e1")) // B's success does not lift A's block
+        assertTrue(b.isBlocked("A", "e1"))
+        assertTrue(BlockedExams(prefs("blk")).isBlocked("A", "e1")) // persisted
+        assertEquals(listOf("e1"), b.examsOf("A"))
+        assertTrue(b.unblock("A", "e1"))
     }
 
     @Test fun concurrentCallsReturnOneId() {

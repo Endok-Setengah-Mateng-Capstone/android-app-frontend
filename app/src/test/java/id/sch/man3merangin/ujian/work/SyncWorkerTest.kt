@@ -144,15 +144,48 @@ class SyncWorkerTest {
             db.outboxDao().insert(OutboxEntity("b1", "ANSWER", """{"examId":"eB"}""", 1, 0, "A"))
             db.outboxDao().insert(OutboxEntity("a1", "ANSWER", """{"examId":"eA"}""", 2, 0, "A"))
         }
-        blocked.block("eB")
+        blocked.block("A", "eB")
         // like the real server: 200 and every item acked
         assertEquals(Result.success(), run())
         assertEquals(listOf("a1"), fake.receivedSyncItems.map { it.id })
         assertEquals(listOf("b1"), ids())
-        blocked.unblock("eB")
+        blocked.unblock("A", "eB")
         assertEquals(Result.success(), run())
         assertEquals(listOf("a1", "b1"), fake.receivedSyncItems.map { it.id })
         assertEquals(emptyList<String>(), ids())
+    }
+
+    @Test fun blockForOtherStudentDoesNotSkipRows() {
+        val blocked = BlockedExams()
+        app.examRepository = ExamRepository(fake, db, TrustedClock(elapsed = { 1L }, store = MemoryClockStore()), blocked)
+        runBlocking { db.outboxDao().insert(OutboxEntity("a1", "ANSWER", """{"examId":"eB"}""", 1, 0, "A")) }
+        blocked.block("B", "eB")
+        assertEquals(Result.success(), run())
+        assertEquals(listOf("a1"), fake.receivedSyncItems.map { it.id })
+    }
+
+    @Test fun payloadTooLargeHalvesBatchAndNeverDropsRows() {
+        seed(10)
+        val sizes = mutableListOf<Int>()
+        app.api = object : ExamApi by fake {
+            override suspend fun sync(batch: List<SyncItem>, sessionToken: String): SyncResult {
+                sizes += batch.size
+                if (batch.size > 3) throw ApiException(413)
+                return SyncResult(batch.map { it.id })
+            }
+        }
+        assertEquals(Result.success(), run())
+        assertEquals(listOf(10, 10, 10, 6, 3, 3, 3, 1), sizes) // cap 50 -> 25 -> 12 -> 6 -> 3
+        assertEquals(emptyList<String>(), ids())
+    }
+
+    @Test fun singleItem413KeepsRowsAndRetries() {
+        seed(2)
+        app.api = object : ExamApi by fake {
+            override suspend fun sync(batch: List<SyncItem>, sessionToken: String): SyncResult = throw ApiException(413)
+        }
+        assertEquals(Result.retry(), run())
+        assertEquals(listOf("id0", "id1"), ids())
     }
 
     @Test fun blockedRowsAtTheHeadDoNotStarveOtherExams() {
@@ -162,7 +195,7 @@ class SyncWorkerTest {
             repeat(60) { db.outboxDao().insert(OutboxEntity("b$it", "ANSWER", """{"examId":"eB"}""", it.toLong(), 0, "A")) }
             db.outboxDao().insert(OutboxEntity("a1", "ANSWER", """{"examId":"eA"}""", 100, 0, "A"))
         }
-        blocked.block("eB")
+        blocked.block("A", "eB")
         run()
         assertEquals(listOf("a1"), fake.receivedSyncItems.map { it.id })
     }

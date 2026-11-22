@@ -24,7 +24,8 @@ class ExamRepository(
     private val api: ExamApi,
     private val db: AppDatabase,
     private val clock: TrustedClock,
-    val blocked: BlockedExams = BlockedExams()
+    val blocked: BlockedExams = BlockedExams(),
+    private val owner: () -> String? = { null } // active student; keys the device block
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -60,7 +61,12 @@ class ExamRepository(
             try {
                 val local = db.examPackageDao().getById(exam.examId)
                 if (local == null || exam.version > local.version) {
-                    val env = api.downloadPackage(exam.examId)
+                    val env = try {
+                        api.downloadPackage(exam.examId)
+                    } catch (e: DeviceMismatchException) {
+                        owner()?.let { blocked.block(it, exam.examId) }
+                        throw e
+                    }
                     db.examPackageDao().insert(
                         ExamPackageEntity(
                             examId = exam.examId,
@@ -90,13 +96,30 @@ class ExamRepository(
         try {
             api.ready(examId, pkg.version)
             db.examPackageDao().markReadyAcked(examId, pkg.version)
-            blocked.unblock(examId)
+            owner()?.let { blocked.unblock(it, examId) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: DeviceMismatchException) {
-            blocked.block(examId)
+            owner()?.let { blocked.block(it, examId) }
         } catch (_: Exception) {
         }
+    }
+
+    /** Cheap my-answers probe for the active student's blocked exams: success means the guru reset the binding. Returns true if any block was lifted. */
+    suspend fun retryBlocked(): Boolean {
+        val nisn = owner() ?: return false
+        var lifted = false
+        for (examId in blocked.examsOf(nisn)) {
+            try {
+                api.myAnswers(examId)
+                lifted = blocked.unblock(nisn, examId) || lifted
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // still blocked or offline: retried on the next run
+            }
+        }
+        return lifted
     }
 
     /** Button "Unduh sekarang": the same download as the periodic worker, run directly (not through WorkManager). */
@@ -116,12 +139,12 @@ class ExamRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: DeviceMismatchException) {
-            blocked.block(examId)
+            blocked.block(nisn, examId)
             throw e
         } catch (_: Exception) {
             return
         }
-        blocked.unblock(examId)
+        blocked.unblock(nisn, examId)
         db.withTransaction {
             val sessions = db.examSessionDao()
             if (sessions.get(examId, nisn)?.submitId != null) return@withTransaction

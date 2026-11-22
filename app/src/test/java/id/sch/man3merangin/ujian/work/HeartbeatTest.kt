@@ -84,9 +84,9 @@ class HeartbeatTest {
         hb.start("e1", "A")
         waitUntil { fake.heartbeatCount >= 3 }
         assertEquals(1, mismatches)
-        assertTrue(blocked.isBlocked("e1"))
+        assertTrue(blocked.isBlocked("A", "e1"))
         fake.mismatch = false
         waitUntil { unblocked == 1 }
-        assertTrue(!blocked.isBlocked("e1"))
+        assertTrue(!blocked.isBlocked("A", "e1"))
     }
 }

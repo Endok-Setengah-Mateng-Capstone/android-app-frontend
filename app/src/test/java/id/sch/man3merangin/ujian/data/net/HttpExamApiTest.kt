@@ -73,8 +73,15 @@ class HttpExamApiTest {
     }
 
     @Test fun status409ThrowsDeviceMismatch() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(409))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"DEVICE_MISMATCH"}"""))
         try { api.sync(emptyList(), "t"); fail() } catch (_: DeviceMismatchException) {}
+    }
+
+    @Test fun otherConflictIsGenericApiException() = runBlocking {
+        for (body in listOf("", """{"error":"OTHER"}""", "not json")) {
+            server.enqueue(MockResponse().setResponseCode(409).setBody(body))
+            try { api.listExams(); fail() } catch (e: ApiException) { assertEquals(409, e.code) }
+        }
     }
 
     @Test fun listExamsParsesContractShape() = runBlocking {
