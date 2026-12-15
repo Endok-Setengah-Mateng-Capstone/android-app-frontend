@@ -14,6 +14,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+private val wibFormat = java.time.format.DateTimeFormatter
+    .ofPattern("d MMM yyyy, HH.mm 'WIB'", java.util.Locale("id", "ID"))
+    .withZone(java.time.ZoneId.of("Asia/Jakarta"))
+
+/** Stored UTC epoch millis shown as WIB. */
+internal fun wib(epochMs: Long): String = wibFormat.format(java.time.Instant.ofEpochMilli(epochMs))
+
 /** Decorative icon on a round tinted background. Hidden from screen readers. */
 @Composable
 internal fun IconBadge(

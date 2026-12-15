@@ -6,6 +6,14 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// API base URL per build type, never hardcoded: local.properties (gitignored), then -P, then env var.
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) localPropsFile.withInputStream { localProps.load(it) }
+def apiBaseUrl = { String key ->
+    localProps.getProperty(key) ?: findProperty(key) ?: System.getenv(key)
+}
+
 android {
     namespace 'id.sch.man3merangin.ujian'
     compileSdk 35
@@ -21,9 +29,22 @@ android {
     }
 
     buildTypes {
+        debug {
+            buildConfigField 'String', 'API_BASE_URL', "\"${apiBaseUrl('API_BASE_URL_DEBUG') ?: 'http://10.0.2.2:3000'}\""
+        }
         release {
+            buildConfigField 'String', 'API_BASE_URL', "\"${apiBaseUrl('API_BASE_URL_RELEASE') ?: ''}\""
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        staging {
+            initWith release
+            applicationIdSuffix '.staging'
+            versionNameSuffix '-staging'
+            matchingFallbacks = ['release']
+            // ponytail: debug key so testers can install staging APKs; use a staging keystore if distributed widely
+            signingConfig signingConfigs.debug
+            buildConfigField 'String', 'API_BASE_URL', "\"${apiBaseUrl('API_BASE_URL_STAGING') ?: ''}\""
         }
     }
     compileOptions {
@@ -35,12 +56,33 @@ android {
     }
     buildFeatures {
         compose true
+        buildConfig true
     }
+    // ponytail: schemas ride in the debug APK so Robolectric MigrationTestHelper finds them; move to androidTest/real instrumented tests if APK size matters
+    sourceSets.debug.assets.srcDir("$projectDir/schemas")
     testOptions {
         unitTests {
             includeAndroidResources = true
         }
     }
+}
+
+// Checked when a staging/release build actually runs, so debug builds and unit tests need no URL.
+// The app refuses plain HTTP outside debug, so anything but https:// would ship a broken APK.
+['Staging', 'Release'].each { variant ->
+    tasks.matching { it.name == "pre${variant}Build" }.configureEach {
+        doFirst {
+            def key = "API_BASE_URL_${variant.toUpperCase()}"
+            def url = apiBaseUrl(key)
+            if (!url?.startsWith('https://')) {
+                throw new GradleException("$key must be set to an https:// URL (local.properties, -P$key=... or env var), got: ${url ?: '<unset>'}")
+            }
+        }
+    }
+}
+
+ksp {
+    arg('room.schemaLocation', "$projectDir/schemas")
 }
 
 dependencies {
@@ -69,6 +111,7 @@ dependencies {
     testImplementation libs.robolectric
     testImplementation libs.okhttp.mockwebserver
     testImplementation libs.androidx.work.testing
+    testImplementation libs.androidx.room.testing
     testImplementation libs.androidx.compose.ui.test.junit4
 
     debugImplementation libs.androidx.compose.ui.tooling

@@ -1,9 +1,13 @@
 package id.sch.man3merangin.ujian.data.net
 
 import id.sch.man3merangin.ujian.data.crypto.Envelope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -23,20 +27,22 @@ class HttpExamApi(
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    private fun requestBuilder(path: String): Request.Builder {
+    private fun requestBuilder(path: String, token: String? = sessionProvider()): Request.Builder {
         val url = if (baseUrl.endsWith("/")) "$baseUrl$path" else "$baseUrl/$path"
         val builder = Request.Builder().url(url)
-        sessionProvider()?.let { token ->
-            builder.addHeader("Authorization", "Bearer $token")
-        }
+        token?.let { builder.addHeader("Authorization", "Bearer $it") }
         builder.addHeader("X-Device-Id", deviceIdProvider())
         return builder
     }
 
+    // OkHttp execute() is blocking: always run it off the caller's (possibly Main) dispatcher.
+    private suspend fun <T> call(request: Request, parse: (okhttp3.Response) -> T): T =
+        withContext(Dispatchers.IO) { client.newCall(request).execute().use(parse) }
+
     private fun handleResponse(response: okhttp3.Response): String {
         val code = response.code
         val bodyString = response.body?.string().orEmpty()
-        if (code == 409) {
+        if (code == 409 && runCatching { json.parseToJsonElement(bodyString).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull() == "DEVICE_MISMATCH") {
             throw DeviceMismatchException()
         }
         if (!response.isSuccessful) {
@@ -51,48 +57,48 @@ class HttpExamApi(
     override suspend fun login(nisn: String, password: String): LoginResult {
         val reqBody = json.encodeToString(LoginRequest(nisn, password)).toRequestBody(jsonMediaType)
         val request = requestBuilder("auth/login").post(reqBody).build()
-        client.newCall(request).execute().use { response ->
+        return call(request) { response ->
             val body = handleResponse(response)
-            return json.decodeFromString<LoginResult>(body)
+            json.decodeFromString<LoginResult>(body)
         }
     }
 
     override suspend fun listExams(): List<ExamSummary> {
         val request = requestBuilder("exams").get().build()
-        client.newCall(request).execute().use { response ->
+        return call(request) { response ->
             val body = handleResponse(response)
-            return json.decodeFromString<List<ExamSummary>>(body)
+            json.decodeFromString<List<ExamSummary>>(body)
         }
     }
 
     override suspend fun downloadPackage(examId: String): Envelope {
         val request = requestBuilder("exams/$examId/package").get().build()
-        client.newCall(request).execute().use { response ->
+        return call(request) { response ->
             val body = handleResponse(response)
-            return json.decodeFromString<Envelope>(body)
+            json.decodeFromString<Envelope>(body)
         }
     }
 
     @Serializable
-    private data class SyncBatchRequest(val batch: List<SyncItem>)
+    private data class SyncBatchRequest(val items: List<SyncItem>)
 
-    override suspend fun sync(batch: List<SyncItem>): SyncResult {
+    override suspend fun sync(batch: List<SyncItem>, sessionToken: String): SyncResult {
         val reqBody = json.encodeToString(SyncBatchRequest(batch)).toRequestBody(jsonMediaType)
-        val request = requestBuilder("sync").post(reqBody).build()
-        client.newCall(request).execute().use { response ->
+        val request = requestBuilder("sync", sessionToken).post(reqBody).build()
+        return call(request) { response ->
             val body = handleResponse(response)
-            return json.decodeFromString<SyncResult>(body)
+            json.decodeFromString<SyncResult>(body)
         }
     }
 
     @Serializable
-    private data class TimeResponse(val timeMs: Long)
+    private data class TimeResponse(val serverNowMs: Long)
 
     override suspend fun serverTime(): Long {
         val request = requestBuilder("time").get().build()
-        client.newCall(request).execute().use { response ->
+        return call(request) { response ->
             val body = handleResponse(response)
-            return json.decodeFromString<TimeResponse>(body).timeMs
+            json.decodeFromString<TimeResponse>(body).serverNowMs
         }
     }
 
@@ -102,7 +108,7 @@ class HttpExamApi(
     override suspend fun ready(examId: String, version: Int) {
         val reqBody = json.encodeToString(ReadyRequest(version)).toRequestBody(jsonMediaType)
         val request = requestBuilder("exams/$examId/ready").post(reqBody).build()
-        client.newCall(request).execute().use { response ->
+        call(request) { response ->
             handleResponse(response)
         }
     }
@@ -115,17 +121,17 @@ class HttpExamApi(
     override suspend fun heartbeat(examId: String, answeredCount: Int): Long {
         val reqBody = json.encodeToString(HeartbeatRequest(answeredCount)).toRequestBody(jsonMediaType)
         val request = requestBuilder("exams/$examId/heartbeat").post(reqBody).build()
-        client.newCall(request).execute().use { response ->
+        return call(request) { response ->
             val body = handleResponse(response)
-            return json.decodeFromString<HeartbeatResponse>(body).serverNowMs
+            json.decodeFromString<HeartbeatResponse>(body).serverNowMs
         }
     }
 
     override suspend fun myAnswers(examId: String): RemoteAnswers {
         val request = requestBuilder("exams/$examId/my-answers").get().build()
-        client.newCall(request).execute().use { response ->
+        return call(request) { response ->
             val body = handleResponse(response)
-            return json.decodeFromString<RemoteAnswers>(body)
+            json.decodeFromString<RemoteAnswers>(body)
         }
     }
 }

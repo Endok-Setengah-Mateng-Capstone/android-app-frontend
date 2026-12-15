@@ -1,0 +1,2 @@
+fixtures/*.json -text
+app/src/test/resources/*.json -text

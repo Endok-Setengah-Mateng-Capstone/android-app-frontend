@@ -39,11 +39,11 @@ import id.sch.man3merangin.ujian.ui.theme.TapTarget
 
 @Composable
 fun ExamInstructionScreen(
-    studentName: String = "Ahmad Fauzan Al-Ghifari",
-    nisn: String = "212210045",
-    examTitle: String = "Biologi & Fikih Lingkungan",
-    durationMinutes: Int = 90,
-    totalQuestions: Int = 40,
+    studentName: String,
+    nisn: String,
+    examTitle: String,
+    durationMinutes: Int,
+    totalQuestions: Int,
     onStartExam: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme

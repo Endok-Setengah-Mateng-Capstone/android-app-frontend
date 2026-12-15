@@ -28,7 +28,7 @@
             android:name=".ui.ExamActivity"
             android:exported="false"
             android:resizeableActivity="false"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:windowSoftInputMode="adjustPan" />
 
     </application>
