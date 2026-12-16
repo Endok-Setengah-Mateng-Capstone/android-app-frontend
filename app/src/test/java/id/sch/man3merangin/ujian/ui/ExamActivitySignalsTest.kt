@@ -330,4 +330,23 @@ class ExamActivitySignalsTest {
         submit()
         assertTrue(alarm.stops >= 1)
     }
+
+    // time runs out while the student is away: the span is closed at submit, not left open until logout
+    @Test fun submitWhileAwayClosesOpenSpanOnce() {
+        startExam()
+        val c = launchActivity()
+        c.pause().userLeaving().stop()
+        await { runBlocking { db.openSpanDao().get(examId, nisn) } != null }
+        advance(5000L)
+        submit()
+        awaitRows(1)
+        await { runBlocking { db.openSpanDao().get(examId, nisn) } == null }
+        val r = rows().single()
+        assertEquals("APP_EXIT", r.category)
+        assertTrue(r.durationMs >= 5000L)
+        c.restart().start().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+        Thread.sleep(300)
+        assertEquals(1, rows().size)
+    }
 }

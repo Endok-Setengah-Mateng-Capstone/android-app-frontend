@@ -454,6 +454,8 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
             checksumSha256 = receipt.checksum
         )
         alarm.stop() // a violation dialog may still be ringing when time runs out
+        // time ran out while away: close the stored span now (duration up to the submit), monitoring stops here
+        if (violationTracker.openAway != null) closeSpanAtFinish(state.examId, nisn)
         violationTracker = ViolationTracker()
         timerJob?.cancel() // last: finishExam may be running inside timerJob
         heartbeat.stop()
@@ -504,6 +506,17 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
                 _uiState.value = state.copy(activeViolation = d, violationCount = state.violationCount + 1)
             }
             persist(PendingViolation(state.examId, nisn, d, qNo, closesSpan = signal is Signal.Started))
+        }
+    }
+
+    /** Queued on [writer] behind the openSpan write, so the stored span exists when it is recovered. */
+    private fun closeSpanAtFinish(examId: String, owner: String) {
+        val now = clock.nowMs() ?: System.currentTimeMillis()
+        val elapsed = SystemClock.elapsedRealtime()
+        viewModelScope.launch(writer) {
+            app.liveSpans.remove("$examId:$owner") // if this fails, the next background recovery picks the span up
+            runCatching { violationRepo.recoverOpenSpan(examId, owner, now, elapsed, bootId(app), examEndAtMs) }
+                .onFailure { android.util.Log.e("ExamViewModel", "Failed to close open span at finish", it) }
         }
     }
 
