@@ -349,4 +349,12 @@ class ExamActivitySignalsTest {
         Thread.sleep(300)
         assertEquals(1, rows().size)
     }
+
+    // the alarm sounds the moment the student leaves, not only when they come back
+    @Test fun leavingPlaysAlarmImmediately() {
+        startExam()
+        val c = launchActivity()
+        c.pause().userLeaving().stop()
+        assertEquals(1, alarm.plays)
+    }
 }

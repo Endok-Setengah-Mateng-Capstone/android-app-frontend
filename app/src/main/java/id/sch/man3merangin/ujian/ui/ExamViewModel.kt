@@ -487,6 +487,8 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
         if (!hadSpan && opened != null && inExam != null) {
             val (wall, elapsed, call) = opened
             val category = if (call) ViolationCategory.INCOMING_CALL else ViolationCategory.APP_EXIT
+            // ring the moment the student leaves, not only on return; an incoming call is info only
+            if (!call && signal is Signal.UserLeaveHint) alarm.play()
             val qNo = inExam.questions.getOrNull(inExam.currentIndex)?.no ?: 1
             val owner = nisn
             app.liveSpans.add("${inExam.examId}:$owner") // until the closing row is stored, background recovery must not touch it
