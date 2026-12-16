@@ -46,8 +46,9 @@ import org.robolectric.shadow.api.Shadow
 class ExamActivitySignalsTest {
     private class CountingAlarm : IAlarmPlayer {
         var plays = 0
+        var stops = 0
         override fun play() { plays++ }
-        override fun stop() {}
+        override fun stop() { stops++ }
     }
 
     private val app get() = RuntimeEnvironment.getApplication() as UjianApplication
@@ -98,6 +99,16 @@ class ExamActivitySignalsTest {
         await { vm.uiState.value is UiState.Instruction }
         vm.startExam()
         await { vm.uiState.value is UiState.InExam }
+    }
+
+    private fun submit() {
+        vm.confirmSubmit()
+        await { vm.uiState.value is UiState.Submitted }
+    }
+
+    private fun startedActivities(a: ExamActivity): List<String> {
+        val shadow = shadowOf(a)
+        return generateSequence { shadow.nextStartedActivity }.map { it.component?.className.orEmpty() }.toList()
     }
 
     // trusted clock and SystemClock (span durations) move together
@@ -268,5 +279,55 @@ class ExamActivitySignalsTest {
         assertEquals("APP_EXIT", r.category)
         assertTrue(r.durationMs >= 5000L)
         await { runBlocking { db.openSpanDao().get(examId, nisn) } == null }
+    }
+
+    @Test fun leaveAfterSubmitDoesNotRelaunchExamActivity() {
+        startExam()
+        val c = launchActivity()
+        submit()
+        shadowOf(Looper.getMainLooper()).idle()
+        startedActivities(c.get())
+        c.pause().userLeaving()
+        assertTrue(startedActivities(c.get()).none { it.endsWith("ExamActivity") })
+    }
+
+    // the logout transition itself fires onUserLeaveHint; it must not bounce back into ExamActivity (endless loop)
+    @Test fun logoutAfterSubmitGoesToLoginWithoutLoop() {
+        startExam()
+        val c = launchActivity()
+        submit()
+        shadowOf(Looper.getMainLooper()).idle()
+        startedActivities(c.get())
+        vm.logout()
+        shadowOf(Looper.getMainLooper()).idle()
+        c.pause().userLeaving()
+        val started = startedActivities(c.get())
+        assertTrue(c.get().isFinishing)
+        assertEquals(listOf(MainActivity::class.java.name), started)
+    }
+
+    @Test fun noViolationsRecordedAfterSubmit() {
+        startExam()
+        val c = launchActivity()
+        submit()
+        (app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+            .setPrimaryClip(ClipData.newPlainText("x", "y"))
+        c.get().onMultiWindowModeChanged(true, Configuration())
+        c.pause().userLeaving().stop()
+        advance(3000L)
+        c.restart().start().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+        Thread.sleep(300)
+        assertTrue(rows().isEmpty())
+        assertEquals(0, alarm.plays)
+        assertEquals(null, runBlocking { db.openSpanDao().get(examId, nisn) })
+    }
+
+    @Test fun finishStopsAlarm() {
+        startExam()
+        launchActivity().get().onMultiWindowModeChanged(true, Configuration())
+        assertEquals(1, alarm.plays)
+        submit()
+        assertTrue(alarm.stops >= 1)
     }
 }

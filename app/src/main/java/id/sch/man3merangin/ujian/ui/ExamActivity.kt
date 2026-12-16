@@ -135,6 +135,9 @@ class ExamActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        // Only during the exam: after submit or logout our own startActivity(MainActivity) also fires this hint,
+        // and bouncing back here would relaunch ExamActivity -> MainActivity endlessly.
+        if (viewModel.uiState.value !is UiState.InExam) return
         viewModel.onSignal(Signal.UserLeaveHint)
 
         // Keep / bring ExamActivity back to front immediately

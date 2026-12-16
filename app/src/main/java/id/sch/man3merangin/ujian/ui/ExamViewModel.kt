@@ -453,6 +453,8 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
             timestampWib = formatWib(receipt.submittedAt),
             checksumSha256 = receipt.checksum
         )
+        alarm.stop() // a violation dialog may still be ringing when time runs out
+        violationTracker = ViolationTracker()
         timerJob?.cancel() // last: finishExam may be running inside timerJob
         heartbeat.stop()
         return true
@@ -472,6 +474,8 @@ class ExamViewModel(private val app: UjianApplication = UjianApplication.instanc
         }
         // rows that failed to save earlier get another chance on every signal
         while (true) persist(unsaved.poll() ?: break)
+        // monitoring is off outside the exam (before start, after submit, after logout); only the retry above still runs
+        if (before !is UiState.InExam) return
         val hadSpan = violationTracker.openAway != null
         // durations come from the monotonic clock so a trusted-clock sync mid-span cannot distort them
         val detected = violationTracker.onSignal(signal, now, SystemClock.elapsedRealtime())
