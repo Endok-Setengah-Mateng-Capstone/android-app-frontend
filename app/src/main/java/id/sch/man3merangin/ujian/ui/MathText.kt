@@ -56,10 +56,19 @@ fun mathSegments(text: String): List<MathSegment> {
 private var mathReady = false
 
 private const val MAX_LATEX = 300
-private const val MAX_SIDE_PX = 4096
-private const val MAX_PIXELS = 4_000_000L
-/** Macro definitions can recurse forever; JLatexMath's own \jlm* commands are not maths. */
-private val FORBIDDEN = Regex("""\\(def|edef|gdef|xdef|let|newcommand|renewcommand|providecommand|newenvironment|renewenvironment|jlm[A-Za-z]*)(?![A-Za-z])""")
+private const val MAX_SIDE_PX = 2048
+private const val MAX_PIXELS = 2_000_000L
+/** Per text block (question or option): later formulas are shown raw once either cap is hit. */
+private const val MAX_FORMULAS = 30
+private const val MAX_TOTAL_PIXELS = 3_000_000L
+/**
+ * Macro definitions can recurse forever, \romannumeral and array column repetition `*{n}` blow up
+ * from a short source, and JLatexMath's own \jlm* commands are not maths.
+ * ponytail: denylist, not an allowlist of maths commands; switch if teachers find a new way in.
+ */
+private val FORBIDDEN = Regex(
+    """\\(def|edef|gdef|xdef|let|newcommand|renewcommand|providecommand|newenvironment|renewenvironment|DeclareMathOperator|romannumeral|jlm[A-Za-z]*)(?![A-Za-z])|\*\s*\{\s*\d"""
+)
 
 /**
  * Formulas come from teachers but run on every student's phone during the exam: a broken or
@@ -98,13 +107,18 @@ fun MathText(text: String, style: TextStyle, color: Color, modifier: Modifier = 
         if (!mathReady) { JLatexMathAndroid.init(context.applicationContext); mathReady = true }
         val sizePx = with(density) { fontSize.toPx() }
         val content = mutableMapOf<String, InlineTextContent>()
+        var pixels = 0L
         val s = buildAnnotatedString {
             segments.forEachIndexed { n, seg ->
                 when (seg) {
                     is MathSegment.T -> append(seg.text)
                     is MathSegment.M -> {
-                        val bmp = renderFormula(seg.latex, sizePx, argb)
+                        val bmp = if (content.size < MAX_FORMULAS && pixels < MAX_TOTAL_PIXELS) {
+                            renderFormula(seg.latex, sizePx, argb)
+                                ?.takeIf { pixels + it.width.toLong() * it.height <= MAX_TOTAL_PIXELS }
+                        } else null
                         if (bmp == null) append("\$${seg.latex}\$") else {
+                            pixels += bmp.width.toLong() * bmp.height
                             val id = "m$n"
                             appendInlineContent(id, "\$${seg.latex}\$")
                             content[id] = InlineTextContent(

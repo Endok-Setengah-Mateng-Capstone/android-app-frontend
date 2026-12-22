@@ -1,7 +1,9 @@
 package id.sch.man3merangin.ujian.ui
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import id.sch.man3merangin.ujian.data.crypto.Option
@@ -63,5 +65,10 @@ class MathTextTest {
         JLatexMathAndroid.init(RuntimeEnvironment.getApplication())
         assertNotNull(renderFormula("x^2", 40f, 0xFF000000.toInt()))
         assertNull(renderFormula("\\hspace{20000pt}x", 40f, 0xFF000000.toInt()))
+    }
+
+    @Test fun formulaCountPerTextIsCapped() {
+        show((1..31).joinToString(" ") { "\$x\$" }, "A")
+        rule.onAllNodesWithContentDescription("x", useUnmergedTree = true).assertCountEquals(30)
     }
 }
