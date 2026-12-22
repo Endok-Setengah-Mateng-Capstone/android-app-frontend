@@ -63,13 +63,14 @@ private const val MAX_FORMULAS = 30
 private const val MAX_TOTAL_PIXELS = 3_000_000L
 /**
  * Macro definitions can recurse forever, \romannumeral and array column repetition (`*{n}`, `*9{`,
- * `*{+n}`) blow up from a short source, and JLatexMath's own \jlm* commands are not maths. In an
+ * `*{+n}`) blow up from a short source, JLatexMath's own \jlm* commands are not maths, and internal
+ * `@` commands (\makeatletter, \array@env) would reach arrays without \begin{array}. In an
  * array or tabular, any `*` followed by a brace, digit or sign is refused; elsewhere `*` is plain
  * multiplication (`2*3`).
  * ponytail: denylist, not an allowlist of maths commands; switch if teachers find a new way in.
  */
 private val FORBIDDEN = Regex(
-    """\\(def|edef|gdef|xdef|let|newcommand|renewcommand|providecommand|newenvironment|renewenvironment|DeclareMathOperator|romannumeral|jlm[A-Za-z]*)(?![A-Za-z])"""
+    """\\(def|edef|gdef|xdef|let|newcommand|renewcommand|providecommand|newenvironment|renewenvironment|DeclareMathOperator|romannumeral|makeatletter|makeatother|jlm[A-Za-z]*)(?![A-Za-z])|\\[A-Za-z]*@"""
 )
 private val COLUMN_ENV = Regex("""\\begin\s*\{\s*(array|tabular)""")
 private val REPEAT = Regex("""\*\s*[{\d+\-]""")
