@@ -55,11 +55,27 @@ fun mathSegments(text: String): List<MathSegment> {
 
 private var mathReady = false
 
-/** Renders one formula to a bitmap, or null when JLatexMath cannot parse it. */
-private fun renderFormula(latex: String, sizePx: Float, argb: Int): Bitmap? = runCatching {
+private const val MAX_LATEX = 300
+private const val MAX_SIDE_PX = 4096
+private const val MAX_PIXELS = 4_000_000L
+/** Macro definitions can recurse forever; JLatexMath's own \jlm* commands are not maths. */
+private val FORBIDDEN = Regex("""\\(def|edef|gdef|xdef|let|newcommand|renewcommand|providecommand|newenvironment|renewenvironment|jlm[A-Za-z]*)(?![A-Za-z])""")
+
+/**
+ * Formulas come from teachers but run on every student's phone during the exam: a broken or
+ * hostile one must not hang or exhaust it. Rejected formulas are shown as their raw source.
+ */
+internal fun formulaAllowed(latex: String): Boolean = latex.length <= MAX_LATEX && !FORBIDDEN.containsMatchIn(latex)
+
+/** Renders one formula to a bitmap, or null when it is rejected, unparsable or too big. */
+// ponytail: rendered on the main thread inside remember; the length and pixel caps bound the cost.
+// Move to produceState + Dispatchers.Default if long formula lists ever stutter.
+internal fun renderFormula(latex: String, sizePx: Float, argb: Int): Bitmap? = runCatching {
+    if (!formulaAllowed(latex)) return null
     val d = JLatexMathDrawable.builder(latex).textSize(sizePx).color(argb).build()
     val w = d.intrinsicWidth.coerceAtLeast(1)
     val h = d.intrinsicHeight.coerceAtLeast(1)
+    if (w > MAX_SIDE_PX || h > MAX_SIDE_PX || w.toLong() * h > MAX_PIXELS) return null
     Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
         d.setBounds(0, 0, w, h)
         d.draw(Canvas(it))

@@ -23,4 +23,11 @@ class MathSegmentsTest {
     @Test fun escapedDollarInsideFormulaKept() = assertEquals(listOf(M("a\\\$b")), mathSegments("\$a\\\$b\$"))
 
     @Test fun empty() = assertEquals(emptyList<MathSegment>(), mathSegments(""))
+
+    @Test fun formulaGuard() {
+        assertEquals(true, formulaAllowed("\\frac{1}{2} + \\sqrt{x}"))
+        for (bad in listOf("\\def\\a{x}", "\\newcommand{\\b}{x}", "\\renewcommand\\c{x}", "\\let\\a\\b", "\\jlmText{x}", "x".repeat(301))) {
+            assertEquals(bad, false, formulaAllowed(bad))
+        }
+    }
 }

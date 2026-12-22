@@ -9,10 +9,14 @@ import id.sch.man3merangin.ujian.data.crypto.Question
 import id.sch.man3merangin.ujian.data.crypto.QuestionType
 import id.sch.man3merangin.ujian.ui.screens.QuestionScreen
 import id.sch.man3merangin.ujian.ui.theme.UjianAppTheme
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import ru.noties.jlatexmath.JLatexMathAndroid
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -48,5 +52,16 @@ class MathTextTest {
     @Test fun unparsableFormulaFallsBackToRawSource() {
         show("Rusak \$\\frac{\$ selesai", "A")
         rule.onNodeWithText("Rusak \$\\frac{\$ selesai").assertIsDisplayed()
+    }
+
+    @Test fun macroDefinitionIsNotRenderedButShownRaw() {
+        show("M \$\\def\\a{\\a}\\a\$ x", "A")
+        rule.onNodeWithText("M \$\\def\\a{\\a}\\a\$ x").assertIsDisplayed()
+    }
+
+    @Test fun oversizedFormulaIsNotRasterised() {
+        JLatexMathAndroid.init(RuntimeEnvironment.getApplication())
+        assertNotNull(renderFormula("x^2", 40f, 0xFF000000.toInt()))
+        assertNull(renderFormula("\\hspace{20000pt}x", 40f, 0xFF000000.toInt()))
     }
 }
