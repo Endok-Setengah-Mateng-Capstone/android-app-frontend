@@ -26,7 +26,7 @@ class MathSegmentsTest {
 
     @Test fun formulaGuard() {
         assertEquals(true, formulaAllowed("\\frac{1}{2} + \\sqrt{x}"))
-        for (bad in listOf("\\def\\a{x}", "\\newcommand{\\b}{x}", "\\renewcommand\\c{x}", "\\let\\a\\b", "\\jlmText{x}", "\\DeclareMathOperator{\\f}{f}", "\\romannumeral 5000", "\\begin{array}{*{1000}{c}}x\\end{array}", "x".repeat(301))) {
+        for (bad in listOf("\\def\\a{x}", "\\newcommand{\\b}{x}", "\\renewcommand\\c{x}", "\\let\\a\\b", "\\jlmText{x}", "\\DeclareMathOperator{\\f}{f}", "\\romannumeral 5000", "\\begin{array}{*{1000}{c}}x\\end{array}", "\\begin{array}{*{+1000}{c}}x\\end{array}", "\\begin{array}{*9{*9{c}}}x\\end{array}","x".repeat(301))) {
             assertEquals(bad, false, formulaAllowed(bad))
         }
     }

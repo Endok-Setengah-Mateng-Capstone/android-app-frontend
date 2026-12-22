@@ -63,12 +63,20 @@ class MathTextTest {
 
     @Test fun oversizedFormulaIsNotRasterised() {
         JLatexMathAndroid.init(RuntimeEnvironment.getApplication())
-        assertNotNull(renderFormula("x^2", 40f, 0xFF000000.toInt()))
-        assertNull(renderFormula("\\hspace{20000pt}x", 40f, 0xFF000000.toInt()))
+        assertNotNull(renderFormula("x^2", 40f, 0xFF000000.toInt(), budget = Long.MAX_VALUE))
+        assertNull(renderFormula("\\hspace{20000pt}x", 40f, 0xFF000000.toInt(), budget = Long.MAX_VALUE))
+        // the remaining per-text budget is checked before any bitmap is allocated
+        assertNull(renderFormula("x^2", 40f, 0xFF000000.toInt(), budget = 10))
     }
 
     @Test fun formulaCountPerTextIsCapped() {
         show((1..31).joinToString(" ") { "\$x\$" }, "A")
         rule.onAllNodesWithContentDescription("x", useUnmergedTree = true).assertCountEquals(30)
+    }
+
+    @Test fun failedFormulasCountTowardsTheCap() {
+        // 30 unparsable attempts use up the cap, so the valid one after them is not rendered
+        show((1..30).joinToString(" ") { "\$\\frac{\$" } + " \$y\$", "A")
+        rule.onAllNodesWithContentDescription("y", useUnmergedTree = true).assertCountEquals(0)
     }
 }

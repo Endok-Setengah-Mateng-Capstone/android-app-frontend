@@ -62,12 +62,14 @@ private const val MAX_PIXELS = 2_000_000L
 private const val MAX_FORMULAS = 30
 private const val MAX_TOTAL_PIXELS = 3_000_000L
 /**
- * Macro definitions can recurse forever, \romannumeral and array column repetition `*{n}` blow up
- * from a short source, and JLatexMath's own \jlm* commands are not maths.
+ * Macro definitions can recurse forever, \romannumeral and array column repetition (`*{n}`, `*9{`,
+ * `*{+n}`) blow up from a short source, and JLatexMath's own \jlm* commands are not maths. Any `*`
+ * followed by a brace, digit or sign is refused, which also refuses starred commands like
+ * \operatorname*{...}.
  * ponytail: denylist, not an allowlist of maths commands; switch if teachers find a new way in.
  */
 private val FORBIDDEN = Regex(
-    """\\(def|edef|gdef|xdef|let|newcommand|renewcommand|providecommand|newenvironment|renewenvironment|DeclareMathOperator|romannumeral|jlm[A-Za-z]*)(?![A-Za-z])|\*\s*\{\s*\d"""
+    """\\(def|edef|gdef|xdef|let|newcommand|renewcommand|providecommand|newenvironment|renewenvironment|DeclareMathOperator|romannumeral|jlm[A-Za-z]*)(?![A-Za-z])|\*\s*[{\d+\-]"""
 )
 
 /**
@@ -76,15 +78,20 @@ private val FORBIDDEN = Regex(
  */
 internal fun formulaAllowed(latex: String): Boolean = latex.length <= MAX_LATEX && !FORBIDDEN.containsMatchIn(latex)
 
-/** Renders one formula to a bitmap, or null when it is rejected, unparsable or too big. */
-// ponytail: rendered on the main thread inside remember; the length and pixel caps bound the cost.
-// Move to produceState + Dispatchers.Default if long formula lists ever stutter.
-internal fun renderFormula(latex: String, sizePx: Float, argb: Int): Bitmap? = runCatching {
+/**
+ * Renders one formula to a bitmap, or null when it is rejected, unparsable, too big, or bigger than
+ * [budget] pixels (checked before the bitmap is allocated).
+ */
+// ponytail: rendered on the main thread inside remember with no parse timeout; the length cap and
+// denylist bound the parse, the pixel caps bound memory. Move to produceState + Dispatchers.Default
+// (and a watchdog) if formula rendering ever stalls the screen.
+internal fun renderFormula(latex: String, sizePx: Float, argb: Int, budget: Long): Bitmap? = runCatching {
     if (!formulaAllowed(latex)) return null
     val d = JLatexMathDrawable.builder(latex).textSize(sizePx).color(argb).build()
     val w = d.intrinsicWidth.coerceAtLeast(1)
     val h = d.intrinsicHeight.coerceAtLeast(1)
-    if (w > MAX_SIDE_PX || h > MAX_SIDE_PX || w.toLong() * h > MAX_PIXELS) return null
+    val px = w.toLong() * h
+    if (w > MAX_SIDE_PX || h > MAX_SIDE_PX || px > MAX_PIXELS || px > budget) return null
     Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
         d.setBounds(0, 0, w, h)
         d.draw(Canvas(it))
@@ -108,14 +115,14 @@ fun MathText(text: String, style: TextStyle, color: Color, modifier: Modifier = 
         val sizePx = with(density) { fontSize.toPx() }
         val content = mutableMapOf<String, InlineTextContent>()
         var pixels = 0L
+        var attempts = 0 // failed and rejected formulas count too: each one may cost a parse
         val s = buildAnnotatedString {
             segments.forEachIndexed { n, seg ->
                 when (seg) {
                     is MathSegment.T -> append(seg.text)
                     is MathSegment.M -> {
-                        val bmp = if (content.size < MAX_FORMULAS && pixels < MAX_TOTAL_PIXELS) {
-                            renderFormula(seg.latex, sizePx, argb)
-                                ?.takeIf { pixels + it.width.toLong() * it.height <= MAX_TOTAL_PIXELS }
+                        val bmp = if (attempts++ < MAX_FORMULAS) {
+                            renderFormula(seg.latex, sizePx, argb, budget = MAX_TOTAL_PIXELS - pixels)
                         } else null
                         if (bmp == null) append("\$${seg.latex}\$") else {
                             pixels += bmp.width.toLong() * bmp.height
