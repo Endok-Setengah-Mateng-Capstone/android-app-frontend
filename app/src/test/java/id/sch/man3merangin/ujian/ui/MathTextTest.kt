@@ -11,8 +11,10 @@ import id.sch.man3merangin.ujian.data.crypto.Question
 import id.sch.man3merangin.ujian.data.crypto.QuestionType
 import id.sch.man3merangin.ujian.ui.screens.QuestionScreen
 import id.sch.man3merangin.ujian.ui.theme.UjianAppTheme
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,14 +63,31 @@ class MathTextTest {
         rule.onNodeWithText("M \$\\def\\a{\\a}\\a\$ x").assertIsDisplayed()
     }
 
-    @Test fun everyEditorToolbarSnippetRenders() {
-        // keep in step with SNIPPETS in web-guru/src/pages/Questions.tsx
+    private fun bmp(tex: String) = renderFormula(tex, 40f, 0xFF000000.toInt(), budget = Long.MAX_VALUE)
+
+    @Test fun everyEditorKeyRenders() {
+        // what the web formula pad (web-guru/src/components/MathPad.tsx KEYS) produces, as MathLive writes it
         JLatexMathAndroid.init(RuntimeEnvironment.getApplication())
-        val snippets = listOf(
-            "\\frac{a}{b}", "\\sqrt{x}", "x^{2}", "x_{1}", "\\pi", "\\times", "\\div", "\\pm",
-            "\\le", "\\ge", "\\ne", "^{\\circ}", "\\int_{a}^{b}", "\\sum_{i=1}^{n}",
+        val outputs = listOf(
+            "\\frac23", "\\sqrt23", "\\sqrt[3]{2}3", "2^23", "2^3", "2_3", "\\left(2\\right)3", "2\\pi3",
+            "2\\times3", "2\\div3", "2\\pm3", "2\\le3", "2\\ge3", "2\\ne3", "2^{\\circ}3", "\\int_3^4", "\\sum_{i=1}^{n}",
+            // typed straight into the pad
+            "2\\cdot3", "x^2+y", "a\\le b", "3.5", "45\\%", "\\left(x+1\\right)\\left(x-1\\right)", "\\sin\\left(30\\right)",
+            "x\\ne2", "\\alpha",
         )
-        for (s in snippets) assertNotNull(s, renderFormula(s, 40f, 0xFF000000.toInt(), budget = Long.MAX_VALUE))
+        for (s in outputs) assertNotNull(s, bmp(s))
+    }
+
+    @Test fun mathLiveShortFormsDrawLikeTheirBracedForms() {
+        // MathLive drops braces around one-character arguments; the phone must read them the same way
+        JLatexMathAndroid.init(RuntimeEnvironment.getApplication())
+        for ((short, braced) in listOf(
+            "\\frac23" to "\\frac{2}{3}", "\\sqrt23" to "\\sqrt{2}3", "2^23" to "2^{2}3", "2_3" to "2_{3}", "\\int_3^4" to "\\int_{3}^{4}",
+        )) {
+            assertTrue("$short vs $braced", bmp(short)!!.sameAs(bmp(braced)!!))
+        }
+        // the comparison really looks at pixels: same size, different drawing
+        assertFalse(bmp("\\frac23")!!.sameAs(bmp("\\frac{3}{2}")!!))
     }
 
     @Test fun oversizedFormulaIsNotRasterised() {
