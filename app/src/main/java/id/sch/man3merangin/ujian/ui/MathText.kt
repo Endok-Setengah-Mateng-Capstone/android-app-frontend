@@ -64,13 +64,16 @@ private const val MAX_TOTAL_PIXELS = 3_000_000L
 /**
  * Macro definitions can recurse forever, \romannumeral and array column repetition (`*{n}`, `*9{`,
  * `*{+n}`) blow up from a short source, JLatexMath's own \jlm* commands are not maths, and internal
- * `@` commands (\makeatletter, \array@env) would reach arrays without \begin{array}. In an
+ * `@` commands (\makeatletter, \array@env) would reach arrays without \begin{array}. Count-taking
+ * commands (\multicolumn, \multirow, \hdotsfor) are refused, and so is an unescaped `%`: a comment
+ * would hide the rest of the line from these checks but not from the parser (`\%` stays allowed,
+ * `\\%` is a line break then a comment). In an
  * array or tabular, any `*` followed by a brace, digit or sign is refused; elsewhere `*` is plain
  * multiplication (`2*3`).
  * ponytail: denylist, not an allowlist of maths commands; switch if teachers find a new way in.
  */
 private val FORBIDDEN = Regex(
-    """\\(def|edef|gdef|xdef|let|newcommand|renewcommand|providecommand|newenvironment|renewenvironment|DeclareMathOperator|romannumeral|makeatletter|makeatother|jlm[A-Za-z]*)(?![A-Za-z])|\\[A-Za-z]*@"""
+    """\\(def|edef|gdef|xdef|let|newcommand|renewcommand|providecommand|newenvironment|renewenvironment|DeclareMathOperator|romannumeral|makeatletter|makeatother|multicolumn|multirow|hdotsfor|jlm[A-Za-z]*)(?![A-Za-z])|\\[A-Za-z]*@|(?<!\\)(\\\\)*%"""
 )
 private val COLUMN_ENV = Regex("""\\begin\s*\{\s*(array|tabular)""")
 private val REPEAT = Regex("""\*\s*[{\d+\-]""")

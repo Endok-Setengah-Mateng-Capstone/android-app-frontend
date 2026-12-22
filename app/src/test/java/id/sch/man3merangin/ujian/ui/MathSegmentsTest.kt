@@ -25,10 +25,10 @@ class MathSegmentsTest {
     @Test fun empty() = assertEquals(emptyList<MathSegment>(), mathSegments(""))
 
     @Test fun formulaGuard() {
-        for (ok in listOf("\\frac{1}{2} + \\sqrt{x}", "2*3", "a * -1", "x^{*}", "\\left(x\\right)", "\\begin{array}{cc}1&2\\end{array}")) {
+        for (ok in listOf("\\frac{1}{2} + \\sqrt{x}", "2*3", "a * -1", "x^{*}", "\\left(x\\right)", "\\begin{array}{cc}1&2\\end{array}", "50\\%")) {
             assertEquals(ok, true, formulaAllowed(ok))
         }
-        for (bad in listOf("\\def\\a{x}", "\\newcommand{\\b}{x}", "\\renewcommand\\c{x}", "\\let\\a\\b", "\\jlmText{x}", "\\DeclareMathOperator{\\f}{f}", "\\romannumeral 5000", "\\begin{array}{*{1000}{c}}x\\end{array}", "\\begin{array}{*{+1000}{c}}x\\end{array}", "\\begin{array}{*9{*9{c}}}x\\end{array}", "\\begin {tabular}{*{99}{l}}x\\end{tabular}", "\\makeatletter\\array@@env{*{1000}{c}}{x}", "\\makeatletter\\array@env{*{1000}{c}}{x}", "\\@x","x".repeat(301))) {
+        for (bad in listOf("\\def\\a{x}", "\\newcommand{\\b}{x}", "\\renewcommand\\c{x}", "\\let\\a\\b", "\\jlmText{x}", "\\DeclareMathOperator{\\f}{f}", "\\romannumeral 5000", "\\begin{array}{*{1000}{c}}x\\end{array}", "\\begin{array}{*{+1000}{c}}x\\end{array}", "\\begin{array}{*9{*9{c}}}x\\end{array}", "\\begin {tabular}{*{99}{l}}x\\end{tabular}", "\\makeatletter\\array@@env{*{1000}{c}}{x}", "\\makeatletter\\array@env{*{1000}{c}}{x}", "\\@x", "\\begin{array}{*%\n{1000}{c}}x\\end{array}", "\\begin%\n{array}{*{1000}{c}}x\\end{array}", "\\multicolumn{1000}{c}{x}", "\\hdotsfor{1000}", "\\begin{array}{c}a\\\\%\n\\end{array}","\\multirow{1000}{*}{x}", "x".repeat(301))) {
             assertEquals(bad, false, formulaAllowed(bad))
         }
     }
