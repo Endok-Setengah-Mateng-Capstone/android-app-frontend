@@ -1,5 +1,7 @@
 package id.sch.man3merangin.ujian.ui.screens
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +45,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -52,12 +57,20 @@ import androidx.compose.ui.unit.dp
 import id.sch.man3merangin.ujian.data.crypto.Option
 import id.sch.man3merangin.ujian.data.crypto.Question
 import id.sch.man3merangin.ujian.data.crypto.QuestionType
+import id.sch.man3merangin.ujian.ui.MathText
 import id.sch.man3merangin.ujian.ui.theme.MonoStyle
 import id.sch.man3merangin.ujian.ui.theme.Space
 import id.sch.man3merangin.ujian.ui.theme.TapTarget
 import id.sch.man3merangin.ujian.ui.theme.Warning
+import java.util.Base64
 
 private val ButtonPadding = PaddingValues(horizontal = Space.m, vertical = Space.s)
+
+/** Decodes the package's base64 JPEG/PNG; null when it is not a readable image. */
+private fun decodeImage(b64: String): ImageBitmap? = runCatching {
+    val bytes = Base64.getMimeDecoder().decode(b64)
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+}.getOrNull()
 
 @Composable
 fun QuestionScreen(
@@ -174,11 +187,30 @@ fun QuestionScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.primary
                     )
-                    Text(
+                    MathText(
                         text = currentQuestion.text,
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.onSurface
                     )
+                    currentQuestion.imageB64?.let { b64 ->
+                        // ponytail: decoded on the main thread; the server caps images at 1280 px / ~300 KB.
+                        // Move to produceState + Dispatchers.Default if large images ever stutter.
+                        val image = remember(currentQuestion.id) { decodeImage(b64) }
+                        if (image != null) {
+                            Image(
+                                bitmap = image,
+                                contentDescription = "Gambar soal ${currentIndex + 1}",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = Space.xs)
+                            )
+                        } else {
+                            Text(
+                                text = "Gambar soal tidak dapat dimuat. Lapor ke pengawas.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.error
+                            )
+                        }
+                    }
                     Text(
                         text = if (isMulti) "Pilih satu atau lebih jawaban." else "Pilih satu jawaban.",
                         style = MaterialTheme.typography.bodySmall,
@@ -187,7 +219,7 @@ fun QuestionScreen(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                    val optionLetters = listOf("A", "B", "C", "D", "E")
+                    val optionLetters = listOf("A", "B", "C", "D", "E", "F")
                     currentQuestion.options.forEachIndexed { optIndex, option ->
                         OptionCard(
                             letter = optionLetters.getOrElse(optIndex) { "${optIndex + 1}" },
@@ -330,7 +362,7 @@ private fun OptionCard(
                 )
             }
 
-            Text(
+            MathText(
                 text = option.text,
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurface,
