@@ -63,20 +63,24 @@ private const val MAX_FORMULAS = 30
 private const val MAX_TOTAL_PIXELS = 3_000_000L
 /**
  * Macro definitions can recurse forever, \romannumeral and array column repetition (`*{n}`, `*9{`,
- * `*{+n}`) blow up from a short source, and JLatexMath's own \jlm* commands are not maths. Any `*`
- * followed by a brace, digit or sign is refused, which also refuses starred commands like
- * \operatorname*{...}.
+ * `*{+n}`) blow up from a short source, and JLatexMath's own \jlm* commands are not maths. In an
+ * array or tabular, any `*` followed by a brace, digit or sign is refused; elsewhere `*` is plain
+ * multiplication (`2*3`).
  * ponytail: denylist, not an allowlist of maths commands; switch if teachers find a new way in.
  */
 private val FORBIDDEN = Regex(
-    """\\(def|edef|gdef|xdef|let|newcommand|renewcommand|providecommand|newenvironment|renewenvironment|DeclareMathOperator|romannumeral|jlm[A-Za-z]*)(?![A-Za-z])|\*\s*[{\d+\-]"""
+    """\\(def|edef|gdef|xdef|let|newcommand|renewcommand|providecommand|newenvironment|renewenvironment|DeclareMathOperator|romannumeral|jlm[A-Za-z]*)(?![A-Za-z])"""
 )
+private val COLUMN_ENV = Regex("""\\begin\s*\{\s*(array|tabular)""")
+private val REPEAT = Regex("""\*\s*[{\d+\-]""")
 
 /**
  * Formulas come from teachers but run on every student's phone during the exam: a broken or
  * hostile one must not hang or exhaust it. Rejected formulas are shown as their raw source.
  */
-internal fun formulaAllowed(latex: String): Boolean = latex.length <= MAX_LATEX && !FORBIDDEN.containsMatchIn(latex)
+internal fun formulaAllowed(latex: String): Boolean =
+    latex.length <= MAX_LATEX && !FORBIDDEN.containsMatchIn(latex) &&
+        !(COLUMN_ENV.containsMatchIn(latex) && REPEAT.containsMatchIn(latex))
 
 /**
  * Renders one formula to a bitmap, or null when it is rejected, unparsable, too big, or bigger than

@@ -61,6 +61,16 @@ class MathTextTest {
         rule.onNodeWithText("M \$\\def\\a{\\a}\\a\$ x").assertIsDisplayed()
     }
 
+    @Test fun everyEditorToolbarSnippetRenders() {
+        // keep in step with SNIPPETS in web-guru/src/pages/Questions.tsx
+        JLatexMathAndroid.init(RuntimeEnvironment.getApplication())
+        val snippets = listOf(
+            "\\frac{a}{b}", "\\sqrt{x}", "x^{2}", "x_{1}", "\\pi", "\\times", "\\div", "\\pm",
+            "\\le", "\\ge", "\\ne", "^{\\circ}", "\\int_{a}^{b}", "\\sum_{i=1}^{n}",
+        )
+        for (s in snippets) assertNotNull(s, renderFormula(s, 40f, 0xFF000000.toInt(), budget = Long.MAX_VALUE))
+    }
+
     @Test fun oversizedFormulaIsNotRasterised() {
         JLatexMathAndroid.init(RuntimeEnvironment.getApplication())
         assertNotNull(renderFormula("x^2", 40f, 0xFF000000.toInt(), budget = Long.MAX_VALUE))
