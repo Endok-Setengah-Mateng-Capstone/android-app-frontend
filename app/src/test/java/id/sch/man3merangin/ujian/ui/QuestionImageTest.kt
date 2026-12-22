@@ -1,7 +1,15 @@
 package id.sch.man3merangin.ujian.ui
 
 import android.graphics.Bitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -64,6 +72,33 @@ class QuestionImageTest {
         show(null)
         rule.onNodeWithText("Perhatikan gambar berikut.").assertIsDisplayed()
         rule.onNodeWithContentDescription("Gambar soal 1").assertDoesNotExist()
+    }
+
+    private fun zoom(percent: Int) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Perbesaran $percent%")
+
+    @Test fun tappingTheImageOpensAViewerInsideTheExamWindow() {
+        show(pngB64())
+        rule.onNodeWithContentDescription("Gambar soal 1").performClick()
+        rule.onNodeWithText("Tutup").assertIsDisplayed()
+        rule.onNode(zoom(100)).assertIsDisplayed()
+        // one root: the viewer is not a Dialog window, so the exam window keeps focus
+        // (no NOTIFICATION_PANEL violation) and FLAG_SECURE still covers the image
+        rule.onAllNodes(isRoot()).assertCountEquals(1)
+        rule.onNodeWithText("Tutup").performClick()
+        rule.onNodeWithText("Tutup").assertDoesNotExist()
+    }
+
+    @Test fun viewerZoomsWithButtonsAndPinch() {
+        show(pngB64())
+        rule.onNodeWithContentDescription("Gambar soal 1").performClick()
+        rule.onNodeWithContentDescription("Perbesar").performClick()
+        rule.onNode(zoom(150)).assertExists()
+        rule.onNodeWithContentDescription("Perkecil").performClick()
+        rule.onNode(zoom(100)).assertExists()
+        rule.onNode(zoom(100)).performTouchInput {
+            pinch(center - Offset(20f, 0f), center - Offset(200f, 0f), center + Offset(20f, 0f), center + Offset(200f, 0f))
+        }
+        rule.onNode(zoom(100)).assertDoesNotExist()
     }
 
     @Test fun sixthOptionIsLetteredF() {

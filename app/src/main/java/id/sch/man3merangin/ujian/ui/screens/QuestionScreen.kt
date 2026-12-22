@@ -3,6 +3,7 @@ package id.sch.man3merangin.ujian.ui.screens
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,6 +87,7 @@ fun QuestionScreen(
     onRequestSubmit: () -> Unit
 ) {
     var showNavSheet by remember { mutableStateOf(false) }
+    var viewing by remember { mutableStateOf<ImageBitmap?>(null) } // question image shown full screen
 
     val currentQuestion = questions.getOrNull(currentIndex) ?: return
     val currentSelections = selectedAnswers[currentQuestion.id] ?: emptySet()
@@ -201,7 +203,15 @@ fun QuestionScreen(
                                 bitmap = image,
                                 contentDescription = "Gambar soal ${currentIndex + 1}",
                                 contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = Space.xs)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = Space.xs)
+                                    .clickable(onClickLabel = "Perbesar gambar") { viewing = image }
+                            )
+                            Text(
+                                text = "Ketuk gambar untuk memperbesar.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant
                             )
                         } else {
                             Text(
@@ -311,6 +321,8 @@ fun QuestionScreen(
                 onDismiss = { showNavSheet = false }
             )
         }
+
+        viewing?.let { ImageViewer(image = it, title = "Gambar soal ${currentIndex + 1}", onClose = { viewing = null }) }
     }
 }
 
