@@ -1,0 +1,52 @@
+package id.sch.man3merangin.ujian.ui
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import id.sch.man3merangin.ujian.data.crypto.Option
+import id.sch.man3merangin.ujian.data.crypto.Question
+import id.sch.man3merangin.ujian.data.crypto.QuestionType
+import id.sch.man3merangin.ujian.ui.screens.QuestionScreen
+import id.sch.man3merangin.ujian.ui.theme.UjianAppTheme
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class MathTextTest {
+    @get:Rule val rule = createComposeRule()
+
+    private fun show(text: String, option: String) {
+        val q = Question(
+            id = "q1", no = 1, text = text, type = QuestionType.SINGLE,
+            options = listOf(Option("o1", option), Option("o2", "Biasa")), imageB64 = null
+        )
+        rule.setContent {
+            UjianAppTheme {
+                QuestionScreen(
+                    examTitle = "UTS", questions = listOf(q), currentIndex = 0,
+                    selectedAnswers = emptyMap(), doubtfulIndices = emptySet(), remainingMs = 600_000,
+                    onOptionSelected = { _, _, _ -> }, onToggleDoubtful = {}, onNavigateIndex = {},
+                    onRequestSubmit = {}
+                )
+            }
+        }
+    }
+
+    @Test fun formulasInQuestionAndOptionAreRendered() {
+        show("Luas \$\\frac{1}{2}at\$ cm", "\$x^2\$")
+        rule.onNodeWithContentDescription("\\frac{1}{2}at", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithContentDescription("x^2", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test fun unparsableFormulaFallsBackToRawSource() {
+        show("Rusak \$\\frac{\$ selesai", "A")
+        rule.onNodeWithText("Rusak \$\\frac{\$ selesai").assertIsDisplayed()
+    }
+}

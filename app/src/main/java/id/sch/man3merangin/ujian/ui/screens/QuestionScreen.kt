@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import id.sch.man3merangin.ujian.data.crypto.Option
 import id.sch.man3merangin.ujian.data.crypto.Question
 import id.sch.man3merangin.ujian.data.crypto.QuestionType
+import id.sch.man3merangin.ujian.ui.MathText
 import id.sch.man3merangin.ujian.ui.theme.MonoStyle
 import id.sch.man3merangin.ujian.ui.theme.Space
 import id.sch.man3merangin.ujian.ui.theme.TapTarget
@@ -186,7 +187,7 @@ fun QuestionScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.primary
                     )
-                    Text(
+                    MathText(
                         text = currentQuestion.text,
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.onSurface
@@ -361,7 +362,7 @@ private fun OptionCard(
                 )
             }
 
-            Text(
+            MathText(
                 text = option.text,
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurface,

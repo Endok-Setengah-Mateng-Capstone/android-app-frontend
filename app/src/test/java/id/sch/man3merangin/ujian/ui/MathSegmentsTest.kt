@@ -1,0 +1,26 @@
+package id.sch.man3merangin.ujian.ui
+
+import id.sch.man3merangin.ujian.ui.MathSegment.M
+import id.sch.man3merangin.ujian.ui.MathSegment.T
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class MathSegmentsTest {
+    @Test fun plain() = assertEquals(listOf(T("Tanpa rumus")), mathSegments("Tanpa rumus"))
+
+    @Test fun inlineFormula() = assertEquals(
+        listOf(T("Luas "), M("\\frac{1}{2}at"), T(" cm")), mathSegments("Luas \$\\frac{1}{2}at\$ cm")
+    )
+
+    @Test fun escapedDollarIsLiteral() = assertEquals(listOf(T("Harga \$5")), mathSegments("Harga \\\$5"))
+
+    @Test fun unclosedDollarIsLiteral() = assertEquals(listOf(T("a \$b")), mathSegments("a \$b"))
+
+    @Test fun emptyFormulaIsLiteral() = assertEquals(listOf(T("\$\$")), mathSegments("\$\$"))
+
+    @Test fun adjacentFormulas() = assertEquals(listOf(M("x^2"), M("y")), mathSegments("\$x^2\$\$y\$"))
+
+    @Test fun escapedDollarInsideFormulaKept() = assertEquals(listOf(M("a\\\$b")), mathSegments("\$a\\\$b\$"))
+
+    @Test fun empty() = assertEquals(emptyList<MathSegment>(), mathSegments(""))
+}
