@@ -73,7 +73,10 @@ class MathTextTest {
             "2\\times3", "2\\div3", "2\\pm3", "2\\le3", "2\\ge3", "2\\ne3", "2^{\\circ}3", "\\int_3^4", "\\sum_{i=1}^{n}",
             // typed straight into the pad
             "2\\cdot3", "x^2+y", "a\\le b", "3.5", "45\\%", "\\left(x+1\\right)\\left(x-1\\right)", "\\sin\\left(30\\right)",
-            "x\\ne2", "\\alpha",
+            "x\\ne2", "\\alpha", "\\int_0^1xdx", "\\mathrm{e}", "\\infty", "\\left\\lbrack x\\right\\rbrack", "\\left|x\\right|",
+            "\\left\\lbrace1,2\\right\\rbrace", "\\log_{\\left(x\\right)}", "a\\to b", "1,2,\\ldots", "f^{\\prime}\\left(x\\right)",
+            "\\frac{x}{y+1}", "\\sin^2x", "\\left\\lbrack0,1\\right)", "x=-b\\pm\\sqrt{\\left(b^2-4ac\\right)}", "n!", "a_{n}",
+            "\\theta", "\\delta", "\\cos\\left(x\\right)", "1.000.000", "2:3",
         )
         for (s in outputs) assertNotNull(s, bmp(s))
     }
